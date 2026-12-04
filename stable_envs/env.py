@@ -1164,6 +1164,13 @@ class Env:
                 rows.append(np.asarray([rng.integers(0, int(node.n))]) + int(getattr(node, "start", 0)))
         return np.stack(rows)
 
+    def _sample_variation_leaves(self, paths, seed) -> dict[str, np.ndarray]:
+        """Sample the named variation leaves for a reset: ``{path: (num_envs, ...) array}``.
+
+        A family whose leaves depend on each other overrides this hook.
+        """
+        return {path: self._sample_variation_leaf(path, seed) for path in paths}
+
     def draw_reset_values(self, seed=None, options: Mapping | None = None) -> dict[str, np.ndarray]:
         """Resolve stable-worldmodel-style reset options into ``{path: (num_envs, ...)}`` arrays.
 
@@ -1186,7 +1193,7 @@ class Env:
         """
         sampled, values = self._reset_request(options)
         reset_paths = {leaf.path for leaf in self.reset_leaves}
-        variation = {path: self._sample_variation_leaf(path, seed) for path in sampled if path not in reset_paths}
+        variation = self._sample_variation_leaves([path for path in sampled if path not in reset_paths], seed)
         for path, value in values.items():
             if path not in reset_paths:
                 variation[path] = value

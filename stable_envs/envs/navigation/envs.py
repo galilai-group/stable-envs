@@ -9,6 +9,9 @@ from tensordict import TensorDict
 
 from ... import tuning
 from ..._core.graph_step import GraphStep
+from ..._core.reset_tree import PathSeeder
+from ..._core.reset_tree import sample as sample_space
+from ..._core.seeding import per_row, row_seed_list
 from ..._core.state_schema import Field, StateSchema
 from ..._core.style import StyleTensor
 from ..._core.tensordicts import build_tensordict, leaf_tree, pack_to_device, to_device
@@ -196,6 +199,39 @@ def _nest(leaves: dict) -> dict:
 
 
 _WALL_RESET_PATHS = ("wall.axis", "wall.thickness", "agent.radius")
+#: stable-worldmodel's TwoRoom sampling order. A leaf's sampling rule reads only leaves before it.
+_TWO_ROOM_ORDER = (
+    "background.color",
+    "wall.color",
+    "wall.border_color",
+    "wall.thickness",
+    "wall.axis",
+    "agent.color",
+    "agent.radius",
+    "agent.position",
+    "agent.speed",
+    "door.color",
+    "door.number",
+    "door.size",
+    "door.position",
+    "task.min_steps",
+    "target.color",
+    "target.radius",
+    "target.position",
+    "rendering.render_target",
+)
+_TWO_ROOM_LEAVES = frozenset(_TWO_ROOM_ORDER) - {"agent.position", "target.position"}
+_DOOR_FIT_PATHS = frozenset({"door.number", "door.size", "agent.radius"})
+_FLAG = "rendering.render_target"
+
+
+def _door_fits(sizes, number, radius) -> bool:
+    """stable-worldmodel's door rule: one of the first ``number`` doors has a half-extent of at least 1.1 radii."""
+    radius = float(np.asarray(radius).reshape(-1)[0])
+    number = int(np.asarray(number).reshape(-1)[0])
+    return any(float(size) >= 1.1 * radius for size in np.asarray(sizes).reshape(-1)[:number])
+
+
 _EXECUTION_MODES = {"torch": "NATIVE_TORCH", "jax": "NATIVE_JAX", "numba": "NATIVE_NUMBA"}
 _NO_MASK = np.zeros(0, np.bool_)
 
@@ -268,41 +304,49 @@ def _seed_leaf(shape=(1,), low=0.0, high=1.0, dtype=np.float32):
     return gym_spaces.Box(low=low, high=high, shape=shape, dtype=dtype)
 
 
+def _rgb_leaf():
+    return gym_spaces.Box(low=0, high=255, shape=(3,), dtype=np.uint8)
+
+
 def _two_room_reset_tree():
+    """The distributions of stable-worldmodel's TwoRoom variation space, with its key order and leaf types.
+
+    Seeded as the source seeds its space, each leaf draws the values that the source leaf draws.
+    """
     return gym_spaces.Dict(
         {
             "agent": gym_spaces.Dict(
                 {
-                    "color": _seed_leaf((3,), 0, 255, np.uint8),
-                    "radius": _seed_leaf(),
+                    "color": _rgb_leaf(),
+                    "radius": _seed_leaf((1,), 7.0, 14.0),
                     "position": _seed_leaf((2,), POS_LO, POS_HI),
-                    "speed": _seed_leaf(),
+                    "speed": _seed_leaf((1,), 1.75, 10.5),
                 }
             ),
-            "background": gym_spaces.Dict({"color": _seed_leaf((3,), 0, 255, np.uint8)}),
+            "background": gym_spaces.Dict({"color": _rgb_leaf()}),
             "door": gym_spaces.Dict(
                 {
-                    "color": _seed_leaf((3,), 0, 255, np.uint8),
-                    "number": gym_spaces.Discrete(3),
-                    "position": _seed_leaf((3,), 0, 223),
-                    "size": _seed_leaf((3,), 1, 21),
+                    "color": _rgb_leaf(),
+                    "number": gym_spaces.Discrete(3, start=1),
+                    "position": gym_spaces.MultiDiscrete([IMG] * MAX_DOOR),
+                    "size": gym_spaces.MultiDiscrete([21] * MAX_DOOR, start=[1] * MAX_DOOR),
                 }
             ),
             "rendering": gym_spaces.Dict({"render_target": gym_spaces.Discrete(2)}),
             "target": gym_spaces.Dict(
                 {
-                    "color": _seed_leaf((3,), 0, 255, np.uint8),
+                    "color": _rgb_leaf(),
                     "position": _seed_leaf((2,), POS_LO, POS_HI),
-                    "radius": _seed_leaf(),
+                    "radius": _seed_leaf((1,), 7.0, 14.0),
                 }
             ),
-            "task": gym_spaces.Dict({"min_steps": gym_spaces.Discrete(100)}),
+            "task": gym_spaces.Dict({"min_steps": gym_spaces.Discrete(100, start=15)}),
             "wall": gym_spaces.Dict(
                 {
                     "axis": gym_spaces.Discrete(2),
-                    "border_color": _seed_leaf((3,), 0, 255, np.uint8),
-                    "color": _seed_leaf((3,), 0, 255, np.uint8),
-                    "thickness": gym_spaces.Discrete(35),
+                    "border_color": _rgb_leaf(),
+                    "color": _rgb_leaf(),
+                    "thickness": gym_spaces.Discrete(35, start=7),
                 }
             ),
         }
@@ -1461,6 +1505,19 @@ class _TwoRoomBase(_TorchNavBase):
         out[:, 0:2] = new
         return out
 
+    def _target_dots(self, s, sl, k):
+        """The dots of ``(k, 4)`` agent and target rows: the target, then the agent."""
+        return (
+            torch.cat([s[:, 2:4].reshape(k, 1, 2), s[:, 0:2].reshape(k, 1, 2)], dim=1),
+            torch.cat([sl("target.radius").reshape(k, 1), sl("agent.radius").reshape(k, 1)], dim=1),
+            torch.cat([sl("target.color").reshape(k, 1, 3), sl("agent.color").reshape(k, 1, 3)], dim=1),
+        )
+
+    def _blend_target_dots(self, img, s, sl, k) -> torch.Tensor:
+        """Blend the target before the agent, quantizing to uint8 between blends."""
+        img = self._blend_dot(img, s[:, 2:4], sl("target.radius"), sl("target.color"))
+        return self._blend_dot(img, s[:, 0:2], sl("agent.radius"), sl("agent.color"))
+
     @staticmethod
     def reference_sim_state(env) -> np.ndarray:
         return np.asarray(_u(env).agent_position.detach().cpu().numpy(), np.float64)
@@ -1468,10 +1525,10 @@ class _TwoRoomBase(_TorchNavBase):
 
 @register
 class TwoRoom(_HiddenTargetSemantics, _TwoRoomBase):
-    """Two rooms separated by a wall with doors; the reward target is invisible.
+    """Two rooms separated by a wall with doors; the reward target is invisible unless ``rendering.render_target``.
 
     Full state includes the target even though the renderer reads only agent
-    position. A compact render row cannot restore the task.
+    position. A compact render row cannot restore the task, and cannot draw the target.
     """
 
     name = "two-room"
@@ -1480,7 +1537,8 @@ class TwoRoom(_HiddenTargetSemantics, _TwoRoomBase):
     state_names = ("agent_x", "agent_y")
     reference_kwargs = {"render_target": False}
     reset_tree_factory = staticmethod(_two_room_reset_tree)
-    reset_value_paths = frozenset({"agent.speed"})
+    reset_value_paths = reset_sample_paths = _TWO_ROOM_LEAVES
+    row_seeds = True
     dynamics_variation_leaves = frozenset(
         {
             "agent.speed",
@@ -1492,10 +1550,21 @@ class TwoRoom(_HiddenTargetSemantics, _TwoRoomBase):
             "door.size",
         }
     )
+    # stable-worldmodel declares these and reads neither.
+    undrawn_variation_leaves = frozenset({"wall.border_color", "task.min_steps"})
 
     simulation_backends = ("torch", "jax", "numba")
     _numba_doors = True
     _numba_on_host = True
+
+    _layered = False
+    #: Hidden target positions of the rows that a render call draws; None draws the live targets.
+    _frame_targets = None
+    #: Whether the current render call can draw the target, known without reading the device.
+    _target_call = False
+    _with_target = False
+    #: The rows that goal_render_state returned last.
+    _goal_rows = None
 
     def __init__(self, *args, simulation_backend="auto", **kwargs):
         """Select the physics implementation.
@@ -1516,7 +1585,113 @@ class TwoRoom(_HiddenTargetSemantics, _TwoRoomBase):
         return "jax" if self.device.type == "cpu" else "torch"
 
     def make_variation_space(self) -> Dict:
-        return Dict({"agent": Dict(self._agent_space()), **self._structure_space()})
+        structure = self._structure_space()
+        structure["wall"] = Dict({**dict(structure["wall"].items()), "border_color": RGBBox(init_value=WALL_C)})
+        return Dict(
+            {
+                "agent": Dict(self._agent_space()),
+                "target": Dict(
+                    {
+                        "color": RGBBox(init_value=TARGET_C),
+                        "radius": Box(low=7.0, high=14.0, shape=(1,), init_value=[TARGET_R]),
+                    }
+                ),
+                **structure,
+                "rendering": Dict({"render_target": Discrete(2, init_value=0)}),
+                "task": Dict({"min_steps": Discrete(100, start=15, init_value=25)}),
+            }
+        )
+
+    def _reset_request(self, options):
+        """Resolve stable-worldmodel names: ``["all"]`` names every leaf, and a group such as ``"door"`` its leaves."""
+        names = (options or {}).get("variation")
+        if isinstance(names, (list, tuple)):
+            chosen = set(names)
+            if chosen == {"all"}:
+                leaves: tuple = _TWO_ROOM_ORDER
+            else:
+                leaves = tuple(p for p in _TWO_ROOM_ORDER if p in chosen or p.split(".")[0] in chosen)
+                groups = {p.split(".")[0] for p in _TWO_ROOM_ORDER}
+                leaves += tuple(sorted(chosen - set(_TWO_ROOM_ORDER) - groups, key=str))
+            options = {**options, "variation": leaves}
+        return super()._reset_request(options)
+
+    def _sample_variation_leaves(self, paths, seed):
+        """Draw the leaves in the source's order with the source's distributions.
+
+        ``door.size`` is redrawn until a door that ``door.number`` opens fits the agent, as the source redraws it.
+        Every row draws from its own seed, so a row seed gives the values of the source seeded with it.
+        """
+        order = [p for p in _TWO_ROOM_ORDER if p in set(paths)]
+        if not order:
+            return {}
+        tree = self.__dict__.get("_variation_tree")
+        if tree is None:
+            tree = self.__dict__["_variation_tree"] = self.reset_tree_factory()
+        seeder = PathSeeder(tree, order)
+        defaults = self._default_style.for_batch(self.B, owner=f"{type(self).__name__}.reset")
+        number = defaults["door.number"].detach().cpu().numpy().reshape(self.B)
+        radius = defaults["agent.radius"].detach().cpu().numpy().reshape(self.B)
+        out: dict[str, list] = {p: [] for p in order}
+        for instance, row_seed in enumerate(row_seed_list(seed, self.B)):
+            seeder.seed(row_seed)
+            held = {"door.number": number[instance], "agent.radius": radius[instance]}
+            for path in order:
+                node = tree
+                for part in path.split("."):
+                    node = node[part]
+                for _ in range(1000):
+                    value = np.asarray(sample_space(node))
+                    if path != "door.size" or _door_fits(value, held["door.number"], held["agent.radius"]):
+                        break
+                else:
+                    raise RuntimeError(f"{path} rejection sampling did not converge")
+                held[path] = value
+                out[path].append(value.reshape(-1))
+        return {p: np.stack(rows) for p, rows in out.items()}
+
+    def draw_reset_values(self, seed=None, options=None):
+        """As ``Env.draw_reset_values``; it also refuses the configurations that stable-worldmodel's reset refuses.
+
+        When the options sample a leaf of a rule and leave a leaf that the rule reads at its value, the result can
+        break the rule: no door that ``door.number`` opens has ``door.size >= 1.1 * agent.radius``, or the agent
+        starts in the band of the wall. The source raises then, and so does this reset, with the variation as it was.
+        """
+        kept, kept_default = self._style, self._variation_is_default
+        values = super().draw_reset_values(seed, options)
+        sampled = set(self._reset_request(options)[0])
+        problem = None
+        if sampled & _DOOR_FIT_PATHS:
+            leaf = lambda p: self._style[p].detach().cpu().numpy().reshape(self.B, -1)  # noqa: E731
+            number, size, radius = leaf("door.number"), leaf("door.size"), leaf("agent.radius")
+            bad = [i for i in range(self.B) if not _door_fits(size[i], number[i, 0], radius[i, 0])]
+            if bad:
+                problem = (
+                    f"no door fits the agent in environments {bad}: one of the first door.number doors needs "
+                    "door.size >= 1.1 * agent.radius. Sample door.size with door.number and agent.radius"
+                )
+        if problem is None and sampled & set(_WALL_RESET_PATHS) and "state" not in (options or {}):
+            walls = {p: self._style[p].detach().cpu().numpy().reshape(-1) for p in _WALL_RESET_PATHS}
+            half = walls["wall.thickness"].astype(np.int64) // 2
+            lo = WALL_CENTER - half - walls["agent.radius"].astype(np.float64)
+            hi = WALL_CENTER + half + walls["agent.radius"].astype(np.float64)
+            positions = np.asarray(values["agent.position"], np.float64)
+            across = np.where(walls["wall.axis"] > 0.5, positions[:, 0], positions[:, 1])
+            bad = np.flatnonzero((lo <= across) & (across <= hi)).tolist()
+            if bad:
+                problem = (
+                    f"the agent starts in the wall in environments {bad}. Sample agent.position with wall.axis, "
+                    "wall.thickness and agent.radius, or pass options['state']"
+                )
+        if problem is not None:
+            self._install_variation(kept)
+            self._variation_is_default = kept_default
+            raise ValueError(f"{type(self).__name__}.reset: {problem}")
+        return values
+
+    def _configure_variation(self, exact=None) -> None:
+        super()._configure_variation(exact)
+        self._layered = bool((self._style["rendering.render_target"] > 0.5).any())
 
     def _advance_rows(self, rows, action, sty):
         if self.simulation_backend == "jax":
@@ -1541,6 +1716,100 @@ class TwoRoom(_HiddenTargetSemantics, _TwoRoomBase):
         return torch.cat((agent, target, doors.flatten(1)), dim=1)
 
     _numba_observation = _observation
+
+    def _render_state_input(self, state, **kwargs) -> torch.Tensor:
+        """Render a full State; with ``rendering.render_target`` on, the hidden target is drawn from it."""
+        variation, style = kwargs.get("variation"), kwargs.get("style")
+        if style is None and (variation is None or (isinstance(variation, dict) and _FLAG not in variation)):
+            if not self._layered:
+                return super()._render_state_input(state, **kwargs)
+        state = self.get_state() if state is None else state
+        groups = self._groups(state)
+        self._check_drawn(state, groups)
+        if groups is None:
+            targets = state.get(("target", "position"), None)
+        else:
+            (targets,) = self._fields(state, ("target/position",), groups)
+        if targets is not None and not bool(torch.isfinite(targets).all()):
+            raise ValueError("State field target.position contains non-finite values")
+        self._frame_targets = targets
+        try:
+            return self._render_checked(self._rows(state, groups), **kwargs)
+        finally:
+            self._frame_targets = None
+
+    def _render_frame_rows(self, rows: torch.Tensor) -> torch.Tensor:
+        if not self._layered:
+            return super()._render_frame_rows(rows)
+        b, f = rows.shape[:2]
+        self._frame_targets = self._target_position[:b].repeat_interleave(f, 0)
+        try:
+            return super()._render_frame_rows(rows)
+        finally:
+            self._frame_targets = None
+
+    @torch.no_grad()
+    def _render(self, states=None, size=None, supersample=None, variation=None, style=None, out=None):
+        # Rows drawn with the installed variation can skip the target without reading the device.
+        installed = variation is None and (style is None or self._frame_targets is None and not self._layered)
+        self._target_call = self._layered or self._frame_targets is not None or not installed
+        try:
+            return super()._render(states, size, supersample, variation, style, out)
+        finally:
+            self._target_call = False
+
+    def _renders_on_host(self, rows: int) -> bool:
+        return not (self._target_call or self._layered) and super()._renders_on_host(rows)
+
+    def goal_render_state(self, state):
+        """Return ``(N, state_dim)`` compact rows with the agent at the target, as the source draws its target image.
+
+        ``render`` draws them with the current variation; with ``rendering.render_target`` on, it also draws the
+        target under the agent. ``set_state`` refuses them.
+        """
+        rows = super().goal_render_state(state)
+        self._goal_rows = rows.detach().clone()
+        return rows
+
+    def _render_chunk(self, s, sty, lo: int, hi: int, out=None) -> torch.Tensor:
+        if not self._target_call:
+            return super()._render_chunk(s, sty, lo, hi, out=out)
+        k = hi - lo
+        on = (sty[_FLAG][lo:hi] > 0.5).reshape(k)
+        count = int(on.sum())
+        if count == 0:
+            return super()._render_chunk(s, sty, lo, hi, out=out)
+        targets = self._frame_targets
+        if targets is None:
+            goal = self._goal_rows
+            if int(s.shape[0]) == self._live_rows and s.data_ptr() == self._get_render_state().data_ptr():
+                targets = self._target_position[: self._live_rows]
+            elif goal is not None and goal.shape == s.shape and torch.equal(goal.to(s.device), s):
+                # Rows from goal_render_state hold the agent on the target.
+                targets = s[:, 0:2]
+            else:
+                raise ValueError(
+                    "TwoRoom draws rendering.render_target from the hidden target position, which compact rows "
+                    "do not carry; render a full State, or rows from goal_render_state, instead"
+                )
+        rows = torch.cat([s[:, 0:2], torch.as_tensor(targets, dtype=torch.float32).to(s.device).reshape(-1, 2)], 1)
+        self._with_target = True
+        try:
+            drawn = super()._render_chunk(rows, sty, lo, hi, out=out if count == k else None)
+        finally:
+            self._with_target = False
+        if count == k:
+            return drawn
+        plain = super()._render_chunk(s, sty, lo, hi, out=out)
+        return torch.where(on.to(drawn.device).view(k, 1, 1, 1), drawn, plain)
+
+    def _dots(self, s, sl, k):
+        return self._target_dots(s, sl, k) if self._with_target else super()._dots(s, sl, k)
+
+    def blend_dots(self, img, s, sl, k) -> torch.Tensor:
+        if self._with_target:
+            return self._blend_target_dots(img, s, sl, k)
+        return super().blend_dots(img, s, sl, k)
 
     def sample_states(self, batch: int, rng: np.random.Generator | None = None) -> np.ndarray:
         """Sample agent positions in [14, 209]^2, rejecting positions inside the central wall."""
@@ -1582,10 +1851,11 @@ class TwoRoomTarget(_TwoRoomBase):
         ResetLeaf("target.position", (164.0, 112.0)),
     )
     reset_tree_factory = staticmethod(_two_room_reset_tree)
+    row_seeds = True
     goal_render_state = _HiddenTargetSemantics.goal_render_state
 
     def _reset(self, seed=None, options=None):
-        self._reseed(seed)
+        self._reseed(None if per_row(seed) else seed)
         values = self.draw_reset_values(seed, dict(options or {}))
         agent, target = np.stack(list(values["agent.position"])), np.stack(list(values["target.position"]))
         self._set_render_state(np.concatenate([agent, target], axis=1))
@@ -1610,16 +1880,10 @@ class TwoRoomTarget(_TwoRoomBase):
         return super()._step(action, active=active)
 
     def _dots(self, s, sl, k):
-        return (
-            torch.cat([s[:, 2:4].reshape(k, 1, 2), s[:, 0:2].reshape(k, 1, 2)], dim=1),
-            torch.cat([sl("target.radius").reshape(k, 1), sl("agent.radius").reshape(k, 1)], dim=1),
-            torch.cat([sl("target.color").reshape(k, 1, 3), sl("agent.color").reshape(k, 1, 3)], dim=1),
-        )
+        return self._target_dots(s, sl, k)
 
     def blend_dots(self, img, s, sl, k) -> torch.Tensor:
-        """Blend the target before the agent, quantizing to uint8 between blends."""
-        img = self._blend_dot(img, s[:, 2:4], sl("target.radius"), sl("target.color"))
-        return super().blend_dots(img, s, sl, k)
+        return self._blend_target_dots(img, s, sl, k)
 
     def sample_states(self, batch: int, rng: np.random.Generator | None = None) -> np.ndarray:
         rng = rng or self.rng
