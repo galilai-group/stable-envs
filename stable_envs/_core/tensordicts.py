@@ -622,3 +622,8 @@ def splice_rows(rows: torch.Tensor, fresh: TensorDict, kept: TensorDict, history
             node = node.setdefault(part, {})
         node[path[-1]] = torch.where(mask, new, old.to(new.device))
     return TensorDict(tree, batch_size=kept.batch_size, device=kept.device)
+def host_arrays_tensordict(values: dict, batch: int, device) -> TensorDict:
+    """A TensorDict of new C-ordered copies of ``{key: (batch, ...) NumPy array}`` on ``device``."""
+    return TensorDict(
+        {key: torch.from_numpy(np.array(value, order="C")) for key, value in values.items()}, batch_size=[batch]
+    ).to(device)
