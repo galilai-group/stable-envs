@@ -15,7 +15,8 @@ from stable_envs.render._resources import retain_process_lifetime
 
 pytestmark = pytest.mark.unit
 
-FAMILIES = ("Cube", "Scene")
+# Ids name the registered class, so --env-affinity runs these tests on the worker that holds its caches.
+FAMILIES = (pytest.param("Cube", id="OGBCube"), pytest.param("Scene", id="OGBScene"))
 SCENE = ("qpos", "mocap_pos", "mocap_quat")
 
 
