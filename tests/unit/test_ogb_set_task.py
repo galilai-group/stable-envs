@@ -211,7 +211,7 @@ def test_scene_repairs_a_lost_cube_in_task_mode_only():
         env.set_state(state)
         ref.set_state(state)
         action = np.zeros((2, 5), np.float32)
-        got, want = env.step(torch.from_numpy(action)), ref.step(action)
+        got, want = env.step(torch.from_numpy(action), frames=None), ref.step(action)
         assert_same_state(got["state"], want["state"])
         position = snv.get_field(got["state"], "physics/qpos")[:, cube : cube + 3]
         assert position[0, 0] > 1.5
