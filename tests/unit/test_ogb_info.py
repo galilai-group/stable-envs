@@ -14,7 +14,8 @@ from stable_envs.envs.ogbench.simulation.manipulation import OGBManipulationAdap
 
 pytestmark = pytest.mark.unit
 
-FAMILIES = ("Cube", "Scene")
+# Ids name the registered class, so --env-affinity runs these tests on the worker that holds its caches.
+FAMILIES = (pytest.param("Cube", id="OGBCube"), pytest.param("Scene", id="OGBScene"))
 
 
 def _upstream(env):
