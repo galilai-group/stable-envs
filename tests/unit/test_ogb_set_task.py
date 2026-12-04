@@ -17,7 +17,8 @@ from tests.helpers.reference.semantics import assert_same_state
 
 pytestmark = pytest.mark.unit
 
-FAMILIES = ("Cube", "Scene")
+# Ids name the registered class, so --env-affinity runs these tests on the worker that holds its caches.
+FAMILIES = (pytest.param("Cube", id="OGBCube"), pytest.param("Scene", id="OGBScene"))
 
 
 def _upstream(family):
@@ -102,7 +103,9 @@ def _seeds_by_task(family, state):
     return found
 
 
-CASES = [("Cube", "cube")] + [("Scene", task) for task in TARGET_TASKS]
+CASES = [pytest.param("Cube", "cube", id="OGBCube-cube")] + [
+    pytest.param("Scene", task, id=f"OGBScene-{task}") for task in TARGET_TASKS
+]
 
 
 @pytest.mark.parametrize(("family", "task"), CASES)
