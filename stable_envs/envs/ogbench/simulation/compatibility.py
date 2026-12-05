@@ -15,6 +15,7 @@ from ogbench.manipspace.envs.manipspace_env import ManipSpaceEnv
 from ogbench.manipspace.envs.scene_env import SceneEnv
 
 from ....spaces import Box, Dict
+from .tasks import task_ids
 
 MODEL_VALUES = (
     "cube.size",
@@ -437,8 +438,8 @@ class Compatibility:
         options = copy.deepcopy(options or {})
         if self._reset_mode == "data_collection" and {"task_id", "task_info"} & options.keys():
             raise ValueError("mode='data_collection' draws its own target; task_id and task_info need mode='task'")
-        if "task_id" in options and (type(options["task_id"]) is not int or options["task_id"] not in range(1, 6)):
-            raise ValueError("task_id must be an integer in 1..5")
+        if "task_id" in options:
+            options["task_id"] = int(task_ids(options["task_id"], None, self.num_tasks)[0])
         if "task_info" in options:
             self.validate_task(options["task_info"])
         self._validate_source_state(options)
@@ -490,8 +491,9 @@ class Compatibility:
             raise TypeError("Reset options must be a dictionary")
         options = options or {}
         values = options.get("variation_values")
-        rows = [key for key in ROW_OPTIONS if key in options]
-        if not isinstance(values, dict) and not rows:
+        tasks = task_ids(options["task_id"], batch, self.num_tasks) if "task_id" in options else None
+        rows = [key for key in ROW_OPTIONS if key in options and key != "task_id"]
+        if not isinstance(values, dict) and tasks is None and not rows:
             return [self.validate_options(options)] * batch
         instances = []
         for instance in range(batch):
@@ -500,6 +502,8 @@ class Compatibility:
                 row["variation_values"] = {
                     key: self._instance_value(key, value, instance, batch) for key, value in values.items()
                 }
+            if tasks is not None:
+                row["task_id"] = int(tasks[instance])
             for key in rows:
                 row[key] = self._row_option(key, options[key], instance, batch)
             instances.append(self.validate_options(row))
@@ -509,12 +513,6 @@ class Compatibility:
         """Environment ``instance``'s entry of the reset option ``key``, which holds one value or one per environment."""
         if hasattr(value, "detach"):
             value = value.detach().cpu().numpy()
-        if key == "task_id":
-            if isinstance(value, (list, tuple, np.ndarray)):
-                if len(value) != batch:
-                    raise ValueError(f"task_id needs one integer or one per environment ({batch})")
-                value = value[instance]
-            return int(value) if isinstance(value, np.integer) else value
         if key == "task_info":
             if isinstance(value, (list, tuple)):
                 if len(value) != batch:

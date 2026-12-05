@@ -170,7 +170,7 @@ class Ops:
         self._row(OP_VLINE, color, x, y0, x, y1, a=x, b=y0, c=y1)
 
     def blit(self, origin, win, flip, n, color):
-        """Add a pre-scaled RGBA sprite using SDL surface-blit arithmetic."""
+        """Add ``color`` through the alpha of a pre-scaled sprite, using SDL surface-blit arithmetic."""
         self._row(OP_BLIT, color, origin, origin, origin + win - 1, origin + win - 1, a=flip, b=n, c=origin, d=win)
 
     def finish(self):
@@ -306,13 +306,10 @@ if HAVE_TRITON:
                         so = ((((pa.to(tl.int64) * SPR_N + pb2.to(tl.int64)) * SPR_S + lyc) * SPR_S) + lxc) * 4
                         sa = tl.load(sprite_ptr + so + 3, mask=m, other=0).to(tl.int32)
                         sa = tl.where(ok, sa, 0)
-                        sr = tl.load(sprite_ptr + so + 0, mask=m, other=0).to(tl.int32)
-                        sg = tl.load(sprite_ptr + so + 1, mask=m, other=0).to(tl.int32)
-                        sb = tl.load(sprite_ptr + so + 2, mask=m, other=0).to(tl.int32)
                         # SDL surface blits use a signed difference, unlike packed SDL_gfx blending.
-                        cr = cr + (((sr - cr) * sa) >> 8)
-                        cg = cg + (((sg - cg) * sa) >> 8)
-                        cb = cb + (((sb - cb) * sa) >> 8)
+                        cr = cr + (((fr - cr) * sa) >> 8)
+                        cg = cg + (((fg - cg) * sa) >> 8)
+                        cb = cb + (((fb - cb) * sa) >> 8)
 
                 if op == cOP_DISC:
                     r = pd
