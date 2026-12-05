@@ -100,7 +100,7 @@ def _frame(b, meta, vert, edge, disc, bg, plate, plate_idx, sprite, aa, out, H, 
                         sa = np.int64(sprite[pa, pb, ly, lx, 3])
                         for c in range(3):
                             cur = np.int64(img[H - 1 - y, x, c])
-                            img[H - 1 - y, x, c] = cur + (((np.int64(sprite[pa, pb, ly, lx, c]) - cur) * sa) >> 8)
+                            img[H - 1 - y, x, c] = cur + (((m[CM_R + c] - cur) * sa) >> 8)
         elif op == OP_DISC:
             _disc(img, disc, pa, pb, pc, pd, aa[b] != 0, H, W, fr, fg, fb)
         elif op == OP_POLY:

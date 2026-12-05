@@ -54,7 +54,7 @@ def render_classic_torch(ops: C.Ops, out: torch.Tensor | None = None) -> torch.T
             )
             col = torch.where(hit.unsqueeze(-1), c3, col)
         elif op == C.OP_BLIT:
-            col = _blit_torch(ops, m, col, ypre, xs, box)
+            col = _blit_torch(ops, m, col, ypre, xs, box, c3)
         elif op == C.OP_DISC:
             col = _disc_torch(ops, m, col, ypre, xs, box, aa, sh, c3)
         elif op == C.OP_POLY:
@@ -69,7 +69,7 @@ def render_classic_torch(ops: C.Ops, out: torch.Tensor | None = None) -> torch.T
     return out
 
 
-def _blit_torch(ops, m, col, ypre, xs, box):
+def _blit_torch(ops, m, col, ypre, xs, box, c3):
     o = m[:, C.CM_C].view(-1, 1, 1)
     n = m[:, C.CM_B2].view(-1, 1, 1)
     off = (m[:, C.CM_D].view(-1, 1, 1) // 2) - torch.div(n, 2, rounding_mode="floor")
@@ -81,7 +81,7 @@ def _blit_torch(ops, m, col, ypre, xs, box):
         m[:, C.CM_A].view(-1, 1, 1).expand_as(ly), n.expand_as(ly), ly.clamp(0, S - 1), lx.clamp(0, S - 1)
     ].to(torch.int64)
     a = torch.where(ok, rgba[..., 3], torch.zeros_like(rgba[..., 3])).unsqueeze(-1)
-    return col + (((rgba[..., :3] - col) * a) >> 8)
+    return col + (((c3 - col) * a) >> 8)
 
 
 def _disc_torch(ops, m, col, ypre, xs, box, aa, sh, c3):
