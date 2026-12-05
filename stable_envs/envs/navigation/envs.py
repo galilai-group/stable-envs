@@ -684,6 +684,7 @@ class _HiddenTargetSemantics:
 
     execution_mode = "NATIVE_TORCH"
     _step_outputs_owned = True
+    extra_reset_options = ("state", "target_state")
     STATE = TARGET_STATE
     STATE_FIELD_BOUNDS = {
         "agent/position": (POS_LO, POS_HI, ("agent_x", "agent_y")),
@@ -752,8 +753,7 @@ class _HiddenTargetSemantics:
             return value[instance].copy()
         raise ValueError(f"reset position option must have shape (2,) or ({batch}, 2), got {value.shape}")
 
-    def reset(self, seed=None, options=None):
-        self._check_open("reset")
+    def _reset(self, seed=None, options=None):
         options = dict(options or {})
         values = self.draw_reset_values(seed, options)
         agent_rows, target_rows = list(values["agent.position"]), list(values["target.position"])
@@ -1584,8 +1584,7 @@ class TwoRoomTarget(_TwoRoomBase):
     reset_tree_factory = staticmethod(_two_room_reset_tree)
     goal_render_state = _HiddenTargetSemantics.goal_render_state
 
-    def reset(self, seed=None, options=None):
-        self._check_open("reset")
+    def _reset(self, seed=None, options=None):
         self._reseed(seed)
         values = self.draw_reset_values(seed, dict(options or {}))
         agent, target = np.stack(list(values["agent.position"])), np.stack(list(values["target.position"]))
@@ -1826,8 +1825,7 @@ class PiecewiseZones(_PiecewiseBase):
         super().__init__(*args, **kwargs)
         self._zones = _zone_map(self.device)
 
-    def reset(self, seed=None, options=None):
-        self._check_open("reset")
+    def _reset(self, seed=None, options=None):
         self._reseed(seed)
         values = self.draw_reset_values(seed, dict(options or {}))
         self._set_render_state(np.stack(list(values["agent.position"])))
@@ -2078,8 +2076,7 @@ class SimplePointMaze(_GymReferencePort):
                 return out
         raise RuntimeError("agent.position rejection sampling did not converge")
 
-    def reset(self, seed=None, options=None):
-        self._check_open("reset")
+    def _reset(self, seed=None, options=None):
         values = self.draw_reset_values(seed, options)
         starts, goals = values["agent.position"], values["goal.position"]
         self._set_render_state(np.concatenate([starts, goals], axis=1))

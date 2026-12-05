@@ -47,6 +47,7 @@ def _row_indices(rows, batch):
 class ManipulationSemantics:
     #: Physics implementations that ``simulation_backend`` accepts besides ``"auto"``.
     simulation_backends: tuple[str, ...] = ("native", "mjwarp")
+    extra_reset_options = ("task_id", "task_info")
     state_solver_caches = ("physics/warmstart",)
     requires_cuda = False
     execution_mode = "DELEGATED_CPU"
@@ -158,8 +159,7 @@ class ManipulationSemantics:
             raise ValueError(f"Expected State batch [{batch or 'N'}], got {list(state.batch_size)}")
         self._simulator.schema.validate(state, finite=True)
 
-    def reset(self, seed=None, options=None):
-        self._check_open("reset")
+    def _reset(self, seed=None, options=None):
         result = self._simulator.reset(seed, options)
         self._sync_style()
         return result
@@ -169,8 +169,7 @@ class ManipulationSemantics:
         state = self._own_state = self._simulator.get_state()
         return state
 
-    def set_state(self, state):
-        self._check_open("set_state")
+    def _set_state(self, state):
         self._simulator.set_state(state)
         self._sync_style()
 

@@ -30,13 +30,16 @@
 
 | Call | Takes | Returns |
 |---|---|---|
-| `reset(seed)` | an int or None | State, a TensorDict with batch size `(B,)` |
+| `reset(seed, options)` | an int, None or `B` seeds, and a dict or None | State, a TensorDict with batch size `(B,)` |
+| `reset(seed, options, rows=rows)` | the same, and a `(B,)` bool mask or row indices | State with batch size `(B,)` |
 | `step(actions)` | `(B, *A)` or `(B, T, *A)` | a [step result](../terms.md#step-result) with batch size `(B,)`, see [Step outputs](#step-outputs) |
+| `step(actions, rows=rows)` | the same, and a `(B,)` bool mask or row indices | a step result with batch size `(B,)` |
 | `get_state()`, `state` | nothing | State with batch size `(B,)` |
 | `set_state(state)` | State with batch size `(B,)` | None |
 | `set_task(rows, seed, options)` | a row mask or indices, and None or one seed per row | State with batch size `(B,)` |
 | `goal_render_state(state)` | State with batch size `(N,)` | the goal frame as a RenderState or `(N, state_dim)` compact rows, for `render` |
 | `source_info(state)` | State with batch size `(N,)` | the upstream info, a TensorDict with batch size `(N,)` |
+| `set_state(state, rows=rows)` | State with batch size `(B,)`, and a `(B,)` bool mask or row indices | None |
 | `render(x)` | None for the live state, a state with batch size `(N,)`, or `(N, state_dim)` compact rows | `(N, H, W, 3)` uint8 frames |
 | `get_variation()` | nothing | `(B, variation_dim)` float32 |
 | `set_variation(v)` | a dict of leaf values, or a `(variation_dim,)` or `(B, variation_dim)` row | `(B, variation_dim)` float32 |
@@ -76,6 +79,28 @@ A single action counts as a sequence of length one: `frames` is `(B, 1, H, W, 3)
 Each batch row stops at its first termination or truncation and skips the rest of its actions. The transition that ended it is valid, and its later task outputs are zero. Its later selected states and frames repeat the final one with `state_valid` and `frame_valid` set to false. `step` never resets a batch row. The next `step` call steps every batch row again, and a single action after the end behaves as it does in the upstream library.
 
 Returned states and frames own their memory, and later calls leave them unchanged. A few classes return the same task output tensor at every step, such as `info.goal` of `SimplePointMaze`; treat it as read-only. Selecting fewer frames skips rendering, while physics still runs for every action. Calling `get_state()` right after `step()` copies `result["state"]` again. `state=False` (keyword-only, default True) skips building the final state, which lowers the cost of each call for classes with a large state such as PushT; call `get_state()` when you need it. Send a sequence only when you already know every action in it. To branch from a state, use a second environment with `set_state`.
+
+## Some batch rows
+
+`reset(seed, options, rows=rows)` starts a new episode in the rows that `rows` selects. `step(actions, rows=rows)` steps only those rows. `set_state(state, rows=rows)` copies only those rows of a full `B`-row state into the environment: a selected row then equals that row after `set_state(state)`. `rows` is a `(B,)` bool mask or a sequence of row indices. The other rows keep their state, and with `reset` also their variation, bit for bit, up to the zero padding of the history leaves (`state_history_leaves`, such as the PushT action history). A selection of no row changes nothing: `reset` returns the State, and `step` returns outputs with every row held.
+
+```python
+env = snv.CartPole(num_envs=4, device="cpu")
+env.reset(seed=0)
+env.step(torch.zeros(4, dtype=torch.int64), rows=[0, 2])     # rows 1 and 3 keep their state
+env.reset(seed=7, rows=[False, True, False, True])            # rows 1 and 3 restart as in reset(seed=7)
+env.reset(seed=[None, 11, None, 12], rows=[1, 3])             # one seed for each row
+```
+
+`reset` takes None, an int, or a list of `B` seeds, one for each row, also without `rows`:
+
+- An int seed `s` gives row `i` the seed `s + i` on every class, with or without `rows`.
+- A list of seeds needs a class with `row_seeds`: classic control, DM Control, Fetch, PushT, `PyFlytRocketLanding` and Craftax. Another class raises `NotImplementedError`. A row with an int seed starts the episode that this seed starts, in one full reset. A row with None continues its random stream, as in `reset(seed=None)`. Entries for rows that `rows` does not select are ignored. A row seed must be an int in `[0, row_seed_limit)`: `2**32` for DM Control, `2**31` for Craftax and `2**63` for the others.
+- Per-row `variation_values` in `options` have `B` rows, also with `rows`. The rows that `rows` does not select are ignored.
+
+A reset with `rows` resets the full batch and copies the selected rows into the State and variation that it keeps; the rows without a seed reset first. A seeded reset with `rows` also reseeds the random streams of the other rows that the State does not hold, such as a sampler of the next reset. If a reset raises, the State and variation stay as they were.
+
+A row that `step` selects gets the state and task outputs of the same row in `step(actions)`. A row that it does not select is held like a row that finished: its `valid` entries are false and its task outputs are zero. The actions of the other rows must still be valid: the DM Control classes check that every action is finite, and the MuJoCo Warp backend of `MSHumanLocomotion` steps every row and then restores the others, so an action of another row can still cause an error. The DM Control `mjwarp` and `mjx` backends raise `ValueError` for a step with `rows`. A step with `rows` runs the step loop and not a family's fused sequence step, so a long sequence can cost more than without `rows`.
 
 ## Construction
 
@@ -162,7 +187,7 @@ Each spec describes one batch row, without the batch axis, using the [spec class
 
 ## Variation
 
-`set_variation` installs a variation that stays until you change it. Every later `reset` restores the values you set for each leaf its options skip. Reset options sample or set leaves for one episode only. `variation_space` is the instance's [`stable_envs.spaces.Dict`](specs.md#spaces) of leaves, and `get_variation()` is the compiled form that rendering and physics read. [Randomize appearance and physics](../tutorials/variation.md) walks through both.
+`set_variation` installs a variation that stays until you change it. Every later `reset` restores the values you set for each leaf its options skip. Reset options sample or set leaves for one episode only. The property `reset_option_keys` lists the keys that `reset` accepts in `options`: `"variation"`, `"variation_values"` and the keys of the class attribute `extra_reset_options`. Another key raises `ValueError`, and the environment does not change. `variation_space` is the instance's [`stable_envs.spaces.Dict`](specs.md#spaces) of leaves, and `get_variation()` is the compiled form that rendering and physics read. [Randomize appearance and physics](../tutorials/variation.md) walks through both.
 
 ::: stable_envs.env.Env.variation_dim
 
