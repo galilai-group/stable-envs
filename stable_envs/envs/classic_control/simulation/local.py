@@ -176,6 +176,25 @@ _STATE_NAMES = {
     "mountain_car_continuous": ("position", "velocity"),
 }
 
+#: Gymnasium's constructor options of each domain, with Gymnasium's defaults.
+TASK_OPTIONS: dict[str, dict] = {
+    "cartpole": {"sutton_barto_reward": False},
+    "pendulum": {"g": 10.0},
+    "acrobot": {},
+    "mountain_car": {"goal_velocity": 0.0},
+    "mountain_car_continuous": {"goal_velocity": 0.0},
+}
+
+
+def task_options(domain: str, options: Mapping | None = None) -> dict:
+    """The Gymnasium constructor options of ``domain``: the defaults, updated with ``options``."""
+    defaults = TASK_OPTIONS[domain]
+    unknown = set(options or ()) - set(defaults)
+    if unknown:
+        raise TypeError(f"{domain} takes the Gymnasium options {sorted(defaults)}, got {sorted(unknown)}")
+    return {**defaults, **(options or {})}
+
+
 _ENV_IDS = {
     "cartpole": "CartPole-v1",
     "pendulum": "Pendulum-v1",
@@ -229,14 +248,31 @@ class ClassicControlAdapter(SimulatorAdapter):
     process_methods = {"configure": PER_INSTANCE}
     process_attributes = ("domain", "fields")
 
-    def __init__(self, domain: str, num_envs: int, device="cpu", seed: int = 0):
+    def __init__(
+        self,
+        domain: str,
+        num_envs: int,
+        device="cpu",
+        seed: int = 0,
+        task: Mapping | None = None,
+        max_episode_steps: int | None = None,
+    ):
+        """Make ``num_envs`` Gymnasium environments of ``domain``.
+
+        ``task`` holds Gymnasium's constructor options, and ``max_episode_steps`` the time limit that ``gym.make``
+        adds; None keeps the registered limit.
+        """
         if domain not in CLASSIC_FIELDS:
             raise ValueError(f"Unsupported classic-control domain {domain!r}")
         self.domain = domain
         self.fields = CLASSIC_FIELDS[domain]
         self.num_envs = int(num_envs)
         self.device = torch.device(device)
-        self.envs = [gym.make(_ENV_IDS[domain]) for _ in range(self.num_envs)]
+        self.task = task_options(domain, task)
+        self.envs = [
+            gym.make(_ENV_IDS[domain], max_episode_steps=max_episode_steps, **self.task) for _ in range(self.num_envs)
+        ]
+        self.max_episode_steps = int(self.envs[0]._max_episode_steps)
         self._physics_names = tuple(_PHYSICS_SPACES[domain])
         self._physics_attributes = {
             name: _PHYSICS_ATTRIBUTES.get(domain, {}).get(name, name) for name in self._physics_names

@@ -12,7 +12,7 @@ import math
 
 import torch
 
-from .batched import _F32_GOAL, _F32_LEFT, _F32_RIGHT
+from .batched import _F32_GOAL, _F32_LEFT, _F32_RIGHT, _f32
 from .local import ELAPSED, STATES
 
 try:
@@ -150,7 +150,8 @@ if HAVE_TRITON:
         MCART: tl.constexpr, MPOLE: tl.constexpr, LEN: tl.constexpr, FMAG: tl.constexpr, TAU: tl.constexpr,
         BEY: tl.constexpr, HAS: tl.constexpr, EL: tl.constexpr,
         OBS: tl.constexpr, INFO: tl.constexpr,
-        MASKED: tl.constexpr, NARROW: tl.constexpr, MAX_STEPS: tl.constexpr, BLOCK: tl.constexpr,
+        MASKED: tl.constexpr, NARROW: tl.constexpr, MAX_STEPS: tl.constexpr, SUTTON_BARTO: tl.constexpr,
+        BLOCK: tl.constexpr,
     ):  # fmt: skip
         rows = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
         ok = rows < n
@@ -178,7 +179,10 @@ if HAVE_TRITON:
         beyond = tl.load(I + rows * WI + BEY, mask=ok, other=0)
         has = tl.load(Bo + rows * WB + HAS, mask=ok, other=0) != 0
         again = term & has
-        reward = tl.where(again, 0.0, 1.0).to(tl.float64)
+        if SUTTON_BARTO:
+            reward = tl.where(term, -1.0, 0.0).to(tl.float64)
+        else:
+            reward = tl.where(again, 0.0, 1.0).to(tl.float64)
         new_beyond = tl.where(again, beyond + 1, tl.where(term, 0, beyond))
         x, x_dot = _keep(x, x0, live, MASKED), _keep(x_dot, xd0, live, MASKED)
         theta, theta_dot = _keep(theta, th0, live, MASKED), _keep(theta_dot, thd0, live, MASKED)
@@ -381,13 +385,13 @@ if HAVE_TRITON:
         position0, velocity0 = tl.load(f + POS, mask=ok, other=0.0), tl.load(f + VEL, mask=ok, other=0.0)
         gravity, force = tl.load(f + GRAV, mask=ok, other=0.0), tl.load(f + FORCE, mask=ok, other=0.0)
         max_speed = tl.load(f + MAXS, mask=ok, other=0.0)
-        left, right = -tl.load(K), tl.load(K + 1)
+        left, right, goal_velocity = -tl.load(K), tl.load(K + 1), tl.load(K + 2)
         a = tl.load(A + rows, mask=ok, other=0)
         velocity = velocity0 + ((a - 1).to(tl.float64) * force + tl.cos(3 * position0) * (-gravity))
         velocity = tl.minimum(tl.maximum(velocity, -max_speed), max_speed)
         position = tl.minimum(tl.maximum(position0 + velocity, left), right)
         velocity = tl.where((position == left) & (velocity < 0), 0.0, velocity)
-        term = (position >= 0.5) & (velocity >= 0)
+        term = (position >= 0.5) & (velocity >= goal_velocity)
         position, velocity = _keep(position, position0, live, MASKED), _keep(velocity, velocity0, live, MASKED)
         tl.store(f + POS, position, mask=ok)
         tl.store(f + VEL, velocity, mask=ok)
@@ -423,6 +427,7 @@ if HAVE_TRITON:
             tl.load(K + 4),
         )
         right32, left32, goal32 = tl.load(K + 5), tl.load(K + 6), tl.load(K + 7)
+        goal_velocity, goal_velocity32 = tl.load(K + 8), tl.load(K + 9)
         a = tl.load(A + rows, mask=ok, other=0.0).to(tl.float64)
         cosine = hill * tl.cos(tl.where(is32, _r32(3 * position0), 3 * position0))
         low, high = a < -1.0, a > 1.0
@@ -442,6 +447,7 @@ if HAVE_TRITON:
         velocity = tl.where(over, max_speed, velocity)
         under = ~over & tl.where(wide, velocity < -max_speed, velocity < -limit32)
         velocity = tl.where(under, -max_speed, velocity)
+        fast = wide | over | under
         wide = ~is32 | (wide & ~over & ~under)
         position = tl.where(wide, position0 + velocity, _r32(position0 + _r32(velocity)))
         right = tl.where(wide, position > right_bound, position > right32)
@@ -450,8 +456,11 @@ if HAVE_TRITON:
         position = tl.where(left, left_bound, position)
         wide = wide | right | left
         at_wall = tl.where(wide, position == left_bound, position == left32)
-        velocity = tl.where(at_wall & (velocity < 0), 0.0, velocity)
-        term = tl.where(wide, position >= goal, position >= goal32) & (velocity >= 0)
+        stopped = at_wall & (velocity < 0)
+        velocity = tl.where(stopped, 0.0, velocity)
+        fast = fast | stopped
+        reached = tl.where(fast, velocity >= goal_velocity, velocity >= goal_velocity32)
+        term = tl.where(wide, position >= goal, position >= goal32) & reached
         reward = tl.where(term, 100.0, 0.0).to(tl.float64) - (a * a) * weight
         position, velocity = _r32(position), _r32(velocity)
         position, velocity = _keep(position, position0, live, MASKED), _keep(velocity, velocity0, live, MASKED)
@@ -474,13 +483,19 @@ if HAVE_TRITON:
     }
 
 
-def launcher(domain: str, num_envs: int, device: torch.device, max_steps: int, observation_width: int):
+def launcher(domain: str, num_envs: int, device: torch.device, max_steps: int, observation_width: int, task: dict):
     """Return ``launch(groups, actions, active, sim, render, masked, narrow)`` for the domain kernel.
 
     ``groups`` is the float64, int64 and bool State groups, then the reward, the observation and the flags.
+    ``task`` holds Gymnasium's constructor options.
     """
     schema = STATES[domain]
-    constants = torch.tensor(CONSTANTS[domain], dtype=torch.float64, device=device)
+    values = CONSTANTS[domain]
+    if domain == "mountain_car":
+        values = (*values, float(task["goal_velocity"]))
+    elif domain == "mountain_car_continuous":
+        values = (*values, float(task["goal_velocity"]), _f32(task["goal_velocity"]))
+    constants = torch.tensor(values, dtype=torch.float64, device=device)
     fixed = {arg: schema.slices[name].start for arg, name in COLUMNS[domain].items()}
     fixed.update(
         EL=schema.slices[ELAPSED].start,
@@ -493,6 +508,8 @@ def launcher(domain: str, num_envs: int, device: torch.device, max_steps: int, o
         MAX_STEPS=max_steps,
         BLOCK=128,
     )
+    if domain == "cartpole":
+        fixed["SUTTON_BARTO"] = bool(task["sutton_barto_reward"])
     kernel = KERNELS[domain]
     grid = (triton.cdiv(num_envs, 128),)
 

@@ -118,7 +118,7 @@ def test_public_chunks_slices_early_stop_and_current_render(pipeline, device):
     if device == "cuda" and not torch.cuda.is_available():
         pytest.skip("requires CUDA")
     local = se.make("Acrobot", num_envs=4, seed=17, device=device, simulation_backend="gym")
-    workers = lambda domain, n, dev, seed, _: AcrobotProcessAdapter(domain, n, dev, seed, processes=2)  # noqa: E731
+    workers = lambda domain, n, dev, seed, *_: AcrobotProcessAdapter(domain, n, dev, seed, processes=2)  # noqa: E731
     with patch.object(execution, "make_classic_adapter", workers):
         remote = se.make("Acrobot", num_envs=4, seed=17, device=device, simulation_backend="gym")
     if pipeline:

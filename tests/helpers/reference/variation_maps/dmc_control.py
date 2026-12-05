@@ -148,7 +148,10 @@ _CLASSIC_MAPS = {
             "dt",
             notes={k: _RECOLOR_NOTE for k in ("visuals.bg", "visuals.rod", "visuals.hub")},
         ),
-        ours_only=_AA_ONLY,
+        ours_only={
+            **_AA_ONLY,
+            "arrow.color": "the colour of the torque arrow; swm's Pendulum draws the arrow sprite in black only.",
+        },
     ),
 }
 
