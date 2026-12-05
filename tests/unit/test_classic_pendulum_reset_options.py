@@ -11,6 +11,7 @@ torch = pytest.importorskip("torch")
 
 import stable_envs as se  # noqa: E402
 from stable_envs import get_field  # noqa: E402
+from stable_envs.envs.classic_control.simulation.local import _PHYSICS_SPACES  # noqa: E402
 
 NUM_ENVS = 4
 #: ``(reset options, seed)``; the first case gives Gymnasium's defaults explicitly.
@@ -22,6 +23,19 @@ CASES = [
     ({"y_init": 0.0}, 7),
     ({"x_init": 0.0, "y_init": 8.0}, 2**20),
 ]
+
+
+def _references(state, seed, options):
+    """Gymnasium Pendulums reset with ``options``, holding the physical constants of ``state``.
+
+    Constants without a constructor option are the ``float32`` values of their leaves.
+    """
+    references = [gym.make("Pendulum-v1") for _ in range(NUM_ENVS)]
+    for i, reference in enumerate(references):
+        for name in _PHYSICS_SPACES["pendulum"]:
+            setattr(reference.unwrapped, name, get_field(state, f"physics/{name}")[i, 0].item())
+    observation = np.stack([r.reset(seed=seed + i, options=options)[0] for i, r in enumerate(references)])
+    return references, observation
 
 
 def _sim_state(state):
@@ -42,12 +56,12 @@ def test_reset_options_match_gymnasium_over_an_episode(options, seed, backend):
         if backend == "torch"
         else None
     )
-    references = [gym.make("Pendulum-v1") for _ in range(NUM_ENVS)]
+    references = []
     try:
         state = env.reset(seed=seed, options=options)
         if twin is not None:
             twin.reset(seed=seed, options=options)
-        observation = np.stack([r.reset(seed=seed + i, options=options)[0] for i, r in enumerate(references)])
+        references, observation = _references(state, seed, options)
         initial = np.stack([r.unwrapped.state for r in references])
         np.testing.assert_array_equal(_sim_state(state), initial)
         x, y = options.get("x_init", np.pi), options.get("y_init", 1.0)
