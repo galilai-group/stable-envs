@@ -262,16 +262,6 @@ def _build_scene(scene: str) -> _Scene:
     s.material = np.concatenate([s.material, row.reshape(-1, 1).astype(np.float64)], axis=1)
     index = {int(g): i for i, g in enumerate(s.geoms)}
     s.slot = lambda g: index.get(int(g), -1)
-    # Weld equalities that reset_mocap2body_xpos follows: (mocap id, body id).
-    s.welds = []
-    for e in range(m.neq):
-        if int(m.eq_type[e]) != int(mujoco.mjtEq.mjEQ_WELD):
-            continue
-        a, c = int(m.eq_obj1id[e]), int(m.eq_obj2id[e])
-        if int(m.body_mocapid[a]) >= 0:
-            s.welds.append((int(m.body_mocapid[a]), c))
-        else:
-            s.welds.append((int(m.body_mocapid[c]), a))
     lights = []
     head = m.vis.headlight
     if int(head.active):
@@ -362,17 +352,10 @@ def prepare(name, rows, values):
         m, d = s.model, s.data
         gpos = np.empty((B, G, 3), np.float64)
         gmat = np.empty((B, G, 9), np.float64)
-        nq, goal = b.nq, info["goal_mocap"]
         geoms = s.geoms
         for i in range(B):
-            d.qpos[:] = rows[i, :nq]
-            d.mocap_pos[goal] = rows[i, nq : nq + 3]
+            fetch._load_row(d, info, b.nq, rows[i])
             mujoco.mj_kinematics(m, d)
-            for mocap, body in s.welds:
-                d.mocap_pos[mocap] = d.xpos[body]
-                d.mocap_quat[mocap] = d.xquat[body]
-            if s.welds:
-                mujoco.mj_kinematics(m, d)
             gpos[i] = d.geom_xpos[geoms]
             gmat[i] = d.geom_xmat[geoms]
         cams = np.empty((B, 12), np.float64)

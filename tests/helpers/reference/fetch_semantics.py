@@ -94,6 +94,9 @@ def source_state(rows):
         ("task/camera_angle_delta", "camera_angle_delta"),
     ]:
         columns[key] = torch.from_numpy(np.stack([np.atleast_1d(row[source]) for row in rows]))
+    # The source has one mocap body, the target of the gripper.
+    columns["mocap/position"] = torch.from_numpy(np.stack([row["mocap_pos"][0] for row in rows]))
+    columns["mocap/quaternion"] = torch.from_numpy(np.stack([row["mocap_quat"][0] for row in rows]))
     has_object = "initial_object_position" in rows[0]
     if has_object:
         for key in ("initial_object_position", "initial_object_angle"):
