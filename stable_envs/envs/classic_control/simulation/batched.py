@@ -220,8 +220,8 @@ class _Torch:
         return x if dtype is None else x.to(dtype)
 
 
-def _cartpole(xp, s, p, a, _):
-    """``CartPoleEnv.step`` with Euler integration and the default reward."""
+def _cartpole(xp, s, p, a, _, o):
+    """``CartPoleEnv.step`` with Euler integration; ``o["sutton_barto_reward"]`` selects the reward rule."""
     x, x_dot, theta, theta_dot = s["x"], s["x_dot"], s["theta"], s["theta_dot"]
     total_mass = p["masspole"] + p["masscart"]
     polemass_length = p["masspole"] * p["length"]
@@ -247,10 +247,14 @@ def _cartpole(xp, s, p, a, _):
         "beyond": xp.where(again, beyond + 1, xp.where(terminated, 0, beyond)),
         "has_beyond": has_beyond | terminated,
     }
-    return new, [x, x_dot, theta, theta_dot], xp.where(again, 0.0, xp.full(x, 1.0)), terminated
+    if o["sutton_barto_reward"]:
+        reward = xp.where(terminated, -1.0, xp.full(x, 0.0))
+    else:
+        reward = xp.where(again, 0.0, xp.full(x, 1.0))
+    return new, [x, x_dot, theta, theta_dot], reward, terminated
 
 
-def _pendulum(xp, s, p, u, dtype):
+def _pendulum(xp, s, p, u, dtype, _):
     """``PendulumEnv.step``; the torque terms take the action's float type, as NumPy evaluates them."""
     th, thdot = s["theta"], s["theta_dot"]
     bound = xp.round_to(p["max_torque"], dtype)
@@ -269,7 +273,7 @@ def _pendulum(xp, s, p, u, dtype):
     return new, [xp.cos(newth), xp.sin(newth), newthdot], -costs, xp.flags(u, False)
 
 
-def _acrobot(xp, s, p, a, _):
+def _acrobot(xp, s, p, a, _, __):
     """``AcrobotEnv.step``: one RK4 step of 0.2 s with the "book" dynamics, then wrap and bound."""
     m1, m2 = p["link_mass_1"], p["link_mass_2"]
     l1, lc1, lc2, moi = p["link_length_1"], p["link_com_pos_1"], p["link_com_pos_2"], p["link_moi"]
@@ -340,25 +344,26 @@ def _wrap(xp, x):
     return x
 
 
-def _mountain_car(xp, s, p, a, _):
-    """``MountainCarEnv.step``."""
+def _mountain_car(xp, s, p, a, _, o):
+    """``MountainCarEnv.step``; an episode ends at the goal position at ``o["goal_velocity"]`` or faster."""
     position, velocity = s["position"], s["velocity"]
     velocity = velocity + ((a - 1) * p["force"] + xp.cos(3 * position) * (-p["gravity"]))
     velocity = xp.minimum(xp.maximum(velocity, -p["max_speed"]), p["max_speed"])
     position = xp.clip(position + velocity, -1.2, 0.6)
     velocity = xp.where((position == -1.2) & (velocity < 0), 0.0, velocity)
-    terminated = (position >= 0.5) & (velocity >= 0)
+    terminated = (position >= 0.5) & (velocity >= o["goal_velocity"])
     new = {"position": position, "velocity": velocity}
     return new, [position, velocity], xp.full(position, -1.0), terminated
 
 
-def _mountain_car_continuous(xp, s, p, a, dtype):
+def _mountain_car_continuous(xp, s, p, a, dtype, o):
     """``Continuous_MountainCarEnv.step`` with NumPy 2 scalar types.
 
     An environment's state is float64 after a reset and float32 after a step. A clipped force is a Python
     float, so the next sum takes the state's type. An unclipped force keeps the action's type. The
     ``wide`` masks mark environments whose source scalar is float64 or a Python float; the others hold float32
-    values, which compare with the float32 rounding of a Python constant.
+    values, which compare with the float32 rounding of a Python constant. ``fast`` is that mask for the velocity,
+    which a speed limit or the left wall sets to a Python number.
     """
     position, velocity, is32 = s["position"], s["velocity"], s["is32"]
     r32, power, max_speed = xp.r32, p["power"], p["max_speed"]
@@ -380,6 +385,7 @@ def _mountain_car_continuous(xp, s, p, a, dtype):
     velocity = xp.where(over, max_speed, velocity)
     under = ~over & xp.where(wide, velocity < -max_speed, velocity < -limit32)
     velocity = xp.where(under, -max_speed, velocity)
+    fast = wide | over | under
     wide = ~is32 | (wide & ~over & ~under)
     position = xp.where(wide, position + velocity, r32(position + r32(velocity)))
     right = xp.where(wide, position > 0.6, position > _F32_RIGHT)
@@ -388,8 +394,12 @@ def _mountain_car_continuous(xp, s, p, a, dtype):
     position = xp.where(left, -1.2, position)
     wide = wide | right | left
     at_wall = xp.where(wide, position == -1.2, position == _F32_LEFT)
-    velocity = xp.where(at_wall & (velocity < 0), 0.0, velocity)
-    terminated = xp.where(wide, position >= 0.45, position >= _F32_GOAL) & (velocity >= 0)
+    stopped = at_wall & (velocity < 0)
+    velocity = xp.where(stopped, 0.0, velocity)
+    fast = fast | stopped
+    goal = o["goal_velocity"]
+    reached = xp.where(fast, velocity >= goal, velocity >= _f32(goal))
+    terminated = xp.where(wide, position >= 0.45, position >= _F32_GOAL) & reached
     reward = xp.where(terminated, 100.0, xp.full(a, 0.0)) - xp.pow2(a) * 0.1
     position, velocity = r32(position), r32(velocity)
     new = {"position": position, "velocity": velocity, "is32": xp.flags(is32, True)}
@@ -412,7 +422,16 @@ class BatchedClassicAdapter(ClassicControlAdapter):
     ``numba_step.STEPS``), and ``backend="torch"`` steps on ``device``.
     """
 
-    def __init__(self, domain: str, num_envs: int, device="cpu", seed: int = 0, backend: str = "numpy"):
+    def __init__(
+        self,
+        domain: str,
+        num_envs: int,
+        device="cpu",
+        seed: int = 0,
+        backend: str = "numpy",
+        task=None,
+        max_episode_steps: int | None = None,
+    ):
         from .numba_step import STEPS
 
         if backend not in ("numpy", "numba", "torch"):
@@ -420,13 +439,13 @@ class BatchedClassicAdapter(ClassicControlAdapter):
         if backend == "numba" and domain not in STEPS:
             raise ValueError(f"simulation_backend='numba' has no {domain} step; use 'gym' or 'numpy'")
         self._compiled = STEPS.get(domain) if backend == "numba" else None
-        super().__init__(domain, num_envs, device, seed)
+        super().__init__(domain, num_envs, device, seed, task, max_episode_steps)
         self.backend = backend
         # The kernels call one array API; NumPy and Torch overloads differ only in their stubs.
         self._xp: Any = _Torch(self.device) if backend == "torch" else _NumPy(self.device)
         self._kernel = _KERNELS[domain]
         self._dynamic = _DYNAMIC[domain]
-        self._max_steps = MAX_EPISODE_STEPS[domain]
+        self._max_steps = self.max_episode_steps
         self._ready = False
         self._everyone = np.ones(int(num_envs), np.bool_)
         # The steps change the live fields in place: NumPy and Numba in the host group arrays of the packed State,
@@ -544,10 +563,15 @@ class BatchedClassicAdapter(ClassicControlAdapter):
             a, dtype = xp.floats(a)
         if self._compiled is not None:
             return self._compiled(
-                self._packed.views, self._params, a, self._everyone if live is None else live, self._max_steps
+                self._packed.views,
+                self._params,
+                a,
+                self._everyone if live is None else live,
+                self._max_steps,
+                self.task,
             )
         old = self._live
-        new, observation, reward, terminated = self._kernel(xp, old, self._params, a, dtype)
+        new, observation, reward, terminated = self._kernel(xp, old, self._params, a, dtype, self.task)
         if live is not None:
             new = {key: xp.where(live, new[key], old[key]) for key in self._dynamic}
         # The live fields are views of the live State.

@@ -389,6 +389,18 @@ class CartPole(ClassicControlSemantics, _Classic):
     action_low, action_high = 0.0, 2.0
     LENGTH = 0.5
 
+    def __init__(self, *args, sutton_barto_reward: bool = False, **kwargs):
+        """Take Gymnasium's ``CartPoleEnv`` option.
+
+        Args:
+            sutton_barto_reward: Gymnasium's reward rule of Sutton and Barto: 0 for each step and -1 for each step
+                that ends or follows the end of the episode. False gives +1 for each step up to the end, and 0 after.
+            *args: Positional arguments of ``Env``.
+            **kwargs: Keyword arguments of ``Env`` and of the family, such as ``max_episode_steps``.
+        """
+        self.sutton_barto_reward = bool(sutton_barto_reward)
+        super().__init__(*args, **kwargs)
+
     def make_variation_space(self) -> Dict:
         return self._with_physics_variation(
             Dict(
@@ -517,7 +529,16 @@ class Pendulum(ClassicControlSemantics, _Classic):
     render_from_sim = (0, 2)
     action_low, action_high = -2.0, 2.0
 
-    def __init__(self, *a, **kw):
+    def __init__(self, *a, g: float = 10.0, **kw):
+        """Take Gymnasium's ``PendulumEnv`` option.
+
+        Args:
+            g: Gravity, as Gymnasium's ``g``. It is the default of the ``physics.g`` variation leaf, and the leaf's
+                bounds extend to include it.
+            *a: Positional arguments of ``Env``.
+            **kw: Keyword arguments of ``Env`` and of the family, such as ``max_episode_steps``.
+        """
+        self.g = float(g)
         super().__init__(*a, **kw)
         self._sprite = _torque_sprites(self.device)
 
@@ -527,6 +548,7 @@ class Pendulum(ClassicControlSemantics, _Classic):
                 {
                     "rod": Dict(self._colors(color=(204, 77, 77))),
                     "axle": Dict(self._colors(color=(0, 0, 0))),
+                    "arrow": Dict(self._colors(color=(0, 0, 0))),
                     "background": Dict(self._colors(color=WHITE)),
                     "rendering": self._aa_space(),
                 }
@@ -557,7 +579,7 @@ class Pendulum(ClassicControlSemantics, _Classic):
             cv, torch.trunc(end[:, 0]).to(torch.int64), torch.trunc(end[:, 1]).to(torch.int64), self.ROD_R, rod, bi, g
         )
 
-        self._blit_torque(cv, s[:, 1])
+        self._blit_torque(cv, s[:, 1], sty["arrow.color"])
         _circ(cv, ctr, ctr, self.AXLE_R, sty["axle.color"], bi, g)
 
     disc_radii = (ROD_R, AXLE_R)
@@ -579,13 +601,14 @@ class Pendulum(ClassicControlSemantics, _Classic):
         ops.disc(torch.trunc(end[:, 0]).to(torch.int64), torch.trunc(end[:, 1]).to(torch.int64), self.ROD_R, rod)
         u = s[:, 1]
         n = torch.trunc(self.SCALE * u.abs() / 2).to(torch.int64).clamp(0, self.MAX_SPRITE)
-        ops.blit(250 - self.WIN // 2, self.WIN, (u > 0).to(torch.int64), n, sty["background.color"])
+        ops.blit(250 - self.WIN // 2, self.WIN, (u > 0).to(torch.int64), n, sty["arrow.color"])
         ops.disc(ctr, ctr, self.AXLE_R, sty["axle.color"])
         return ops
 
-    def _blit_torque(self, cv, u) -> None:
-        """Gather a cached torque sprite and alpha-blend it below the axle.
+    def _blit_torque(self, cv, u, color) -> None:
+        """Gather a cached torque sprite and alpha-blend ``color`` through its alpha below the axle.
 
+        The source's arrow is black wherever it is not transparent, so the black default draws the source's pixels.
         All reachable sprite sizes fit one fixed window around the canvas center.
         """
         B = u.shape[0]
@@ -606,7 +629,7 @@ class Pendulum(ClassicControlSemantics, _Classic):
         y0 = 250 - w // 2
         dst = cv.buf[:, :, y0 : y0 + w, y0 : y0 + w].to(torch.int32)  # (3,B,w,w)
         a = torch.where(valid, rgba[..., 3], torch.zeros_like(rgba[..., 3])).unsqueeze(0)
-        src = rgba[..., :3].permute(3, 0, 1, 2)
+        src = _u8(color).to(torch.int32).t().reshape(3, -1, 1, 1)
         cv.buf[:, :, y0 : y0 + w, y0 : y0 + w] = G.blit_over(dst, src, a).to(torch.uint8)
 
     def sample_states(self, batch: int, rng: np.random.Generator | None = None) -> np.ndarray:
@@ -847,7 +870,15 @@ class MountainCar(ClassicControlSemantics, _Classic):
     render_from_sim = (0,)
     action_low, action_high = 0.0, 3.0
 
-    def __init__(self, *a, **kw):
+    def __init__(self, *a, goal_velocity: float = 0.0, **kw):
+        """Take Gymnasium's ``MountainCarEnv`` option.
+
+        Args:
+            goal_velocity: The episode ends when the car is at the goal position with this velocity or more.
+            *a: Positional arguments of ``Env``.
+            **kw: Keyword arguments of ``Env`` and of the family, such as ``max_episode_steps``.
+        """
+        self.goal_velocity = float(goal_velocity)
         super().__init__(*a, **kw)
         self.flagx = int((self.GOALP - self.MINP) * self.SCALE)
         self.flagy1 = int(_mc_height(self.GOALP) * self.SCALE)
