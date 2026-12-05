@@ -490,6 +490,98 @@ def test_a_row_without_a_seed_resets_with_its_own_stream(name, kwargs, options):
             _rows_equal(state[1:2], one.reset(seed=5), [0], history)
 
 
+def _dmc(name):
+    return pytest.param(name, {}, _every_leaf, marks=pytest.mark.family("dmc"), id=name)
+
+
+def _names(env):
+    return env.variation_space.names()
+
+
+#: Families whose ``render`` takes a full State with ``variation=``, and the ``variation`` reset option that draws
+#: every leaf the reset can draw. The DM Control classes other than Reacher have physics leaves that move pixels.
+RENDER_FAMILIES = [
+    pytest.param(
+        "TwoRoom", {"simulation_backend": "numba"}, _every_leaf, marks=pytest.mark.family("navigation"), id="TwoRoom"
+    ),
+    pytest.param("CartPole", {}, _every_leaf, marks=pytest.mark.family("classic"), id="CartPole"),
+    *map(
+        _dmc,
+        (
+            "DMCReacherEasy",
+            "DMCCheetahRun",
+            "DMCHopperHop",
+            "DMCWalkerWalk",
+            "DMCHumanoidWalk",
+            "DMCQuadrupedWalk",
+            "DMCBallInCupCatch",
+        ),
+    ),
+    pytest.param(
+        "FetchReach", {}, lambda env: sorted(env._reset_keys), marks=pytest.mark.family("fetch"), id="FetchReach"
+    ),
+    pytest.param(
+        "AntMazeMediumNavigate", {}, _sample_paths, marks=pytest.mark.family("ogbench"), id="AntMazeMediumNavigate"
+    ),
+    pytest.param("CraftaxClassicPixels", {}, _sample_paths, marks=pytest.mark.family("craftax"), id="Craftax"),
+    pytest.param("RoadsterLoop", {}, _sample_paths, marks=pytest.mark.family("roadster"), id="RoadsterLoop"),
+    pytest.param("MSHumanLocomotion", {}, _sample_paths, marks=pytest.mark.family("mshuman"), id="MSHumanLocomotion"),
+    pytest.param(
+        "MiniWorldMovingBlockWorld", {}, _sample_paths, marks=pytest.mark.family("miniworld"), id="MiniWorld"
+    ),
+]
+#: Families that keep their variation in the State: ``render(state)`` draws it, and ``variation=`` raises.
+STATE_VARIATION_FAMILIES = [
+    pytest.param("PushT", {}, _every_leaf, marks=pytest.mark.family("pusht"), id="PushT"),
+    pytest.param("OGBCube", {}, _names, marks=pytest.mark.family("ogbench"), id="OGBCube"),
+    pytest.param("OGBScene", {}, _names, marks=pytest.mark.family("ogbench"), id="OGBScene"),
+    pytest.param(
+        "PyFlytRocketLanding",
+        {"simulation_backend": "numba"},
+        _every_leaf,
+        marks=pytest.mark.family("rocket"),
+        id="Rocket",
+    ),
+]
+
+
+def _partial_reset(env, leaves):
+    """Reset every row with ``leaves(env)`` drawn, then reset rows 0 and 2 with a new seed."""
+    paths = leaves(env)
+    options = {"options": {"variation": paths}} if paths else {}
+    env.reset(seed=3, **options)
+    rows = torch.tensor([True, False, True, False])
+    return env.reset(9, rows=rows, **options), rows
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("name,kwargs,leaves", RENDER_FAMILIES)
+def test_family_renders_selected_rows_with_their_variation(name, kwargs, leaves, device):
+    """The rows of a partial reset, drawn with their compiled variation rows or one shared row, give the frames of a
+    render of every row. A dict of each row's leaf values draws every row as the installed variation does."""
+    with snv.make(name, num_envs=4, device=device, **kwargs) as env:
+        state, rows = _partial_reset(env, leaves)
+        variation = env.get_variation().clone()
+        full = env.render(state)
+        picked = state[rows.to(state.device)]
+        selected = variation[rows.to(variation.device)]
+        _rows_equal(env.render(picked, variation=selected), full[rows.to(full.device)], slice(None))
+        _rows_equal(env.render(state[2:3], variation=variation[2]), full[2:3], slice(None))
+        leaves = {
+            path: variation[:, start : start + width] for path, start, width in env.variation_space.flat_layout()
+        }
+        _rows_equal(env.render(state, variation=leaves), full, slice(None))
+
+
+@pytest.mark.parametrize("name,kwargs,leaves", STATE_VARIATION_FAMILIES)
+def test_state_variation_families_render_selected_rows_and_refuse_a_render_variation(name, kwargs, leaves):
+    with snv.make(name, num_envs=4, device="cpu", **kwargs) as env:
+        state, rows = _partial_reset(env, leaves)
+        _rows_equal(env.render(state[rows]), env.render(state)[rows], slice(None))
+        with pytest.raises((TypeError, ValueError)):
+            env.render(state[rows], variation=env.get_variation()[rows])
+
+
 @pytest.mark.family("navigation")
 def test_frames_after_partial_reset_and_step():
     rng = np.random.default_rng(5)
