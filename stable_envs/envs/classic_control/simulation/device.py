@@ -41,6 +41,7 @@ from .local import (
     RNG_UINTEGER,
     STATES,
     physics_field,
+    task_options,
     validate_classic_state,
 )
 from .triton_step import HAVE_TRITON, launcher
@@ -107,7 +108,7 @@ def _outputs_of(blocks: dict, width: int) -> dict[str, torch.Tensor]:
     }
 
 
-def _advance(domain, fields, out, a, active, sim, render, sim_names, render_columns):
+def _advance(domain, fields, out, a, active, sim, render, sim_names, render_columns, task, max_steps):
     """One step of every environment, written into the live ``fields``, the outputs ``out`` and the render rows.
 
     ``active=None`` steps all environments.
@@ -118,15 +119,15 @@ def _advance(domain, fields, out, a, active, sim, render, sim_names, render_colu
         a, dtype = a.long(), None
     else:
         a, dtype = _TORCH.floats(a)
-    new, observation, reward, terminated = _KERNELS[domain](_TORCH, old, params, a, dtype)
+    new, observation, reward, terminated = _KERNELS[domain](_TORCH, old, params, a, dtype, task)
     stored = fields[ELAPSED][:, 0]
     if active is None:
         elapsed = stored + 1
-        truncated = elapsed >= MAX_EPISODE_STEPS[domain]
+        truncated = elapsed >= max_steps
     else:
         new = {key: torch.where(active, new[key], old[key]) for key in old}
         elapsed = stored + active
-        truncated = active & (elapsed >= MAX_EPISODE_STEPS[domain])
+        truncated = active & (elapsed >= max_steps)
         observation = [torch.where(active, column, 0.0) for column in observation]
         reward = torch.where(active, reward, 0.0)
         terminated = active & terminated
@@ -175,7 +176,16 @@ class DeviceClassicAdapter(SimulatorAdapter):
     #: Steps write the environment's ``sim`` and render rows.
     writes_render_state = True
 
-    def __init__(self, domain: str, num_envs: int, device="cuda", seed: int = 0, sink=None):
+    def __init__(
+        self,
+        domain: str,
+        num_envs: int,
+        device="cuda",
+        seed: int = 0,
+        sink=None,
+        task=None,
+        max_episode_steps: int | None = None,
+    ):
         if domain not in CLASSIC_FIELDS:
             raise ValueError(f"Unsupported classic-control domain {domain!r}")
         self.device = torch.device(device)
@@ -184,6 +194,8 @@ class DeviceClassicAdapter(SimulatorAdapter):
         if self.device.index is None:
             self.device = torch.device("cuda", torch.cuda.current_device())
         self.domain, self.num_envs, self.fields = domain, int(num_envs), CLASSIC_FIELDS[domain]
+        self.task = task_options(domain, task)
+        self.max_episode_steps = MAX_EPISODE_STEPS[domain] if max_episode_steps is None else int(max_episode_steps)
         self._schema = schema = STATES[domain]
         self._regions = _regions(domain)
         self._width = _OBSERVATION_WIDTH[domain]
@@ -205,7 +217,7 @@ class DeviceClassicAdapter(SimulatorAdapter):
         self._packed_blocks = _blocks(self._packed, self._regions, self.num_envs)
         self._outputs = _outputs_of(self._packed_blocks, self._width)
         for name, (_, _, default) in _PHYSICS_SPACES[domain].items():
-            self._fields[physics_field(name)].fill_(default)
+            self._fields[physics_field(name)].fill_(self.task.get(name, default))
         if sink is None:
             names = _SIM_NAMES[domain]
             sim = torch.zeros(self.num_envs, len(names), dtype=torch.float64, device=self.device)
@@ -384,7 +396,7 @@ class DeviceClassicAdapter(SimulatorAdapter):
         fused = self._fused and actions.dtype in (torch.int64, torch.float32, torch.float64)
         if fused and self._launch is None:
             self._launch = launcher(
-                self.domain, self.num_envs, self.device, MAX_EPISODE_STEPS[self.domain], self._width
+                self.domain, self.num_envs, self.device, self.max_episode_steps, self._width, self.task
             )
         launch = self._launch if fused else None
         active, sim, render = self._active, self._sim, self._render
@@ -406,7 +418,7 @@ class DeviceClassicAdapter(SimulatorAdapter):
             else:
                 _advance(
                     self.domain, self._fields, self._outputs, actions, active if masked else None, sim, render,
-                    tuple(self._sim_names), tuple(self._render_columns),
+                    tuple(self._sim_names), tuple(self._render_columns), self.task, self.max_episode_steps,
                 )  # fmt: skip
             self._pack(packed)
 

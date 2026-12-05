@@ -125,7 +125,7 @@ def write_row(columns, i, env, cumulative, model_fields):
 
 
 def write_task_row(columns, i, env, model_fields):
-    """Read the task RNG and episode-drawn model entries of environment ``env`` into row ``i`` of ``columns``."""
+    """Read the task RNG, episode-drawn model entries and task fields of environment ``env`` into row ``i``."""
     algorithm, keys, position, has_gauss, cached = env.task.random.get_state()
     if algorithm != "MT19937":
         raise ValueError(f"Unsupported DMC RNG algorithm: {algorithm}")
@@ -135,6 +135,9 @@ def write_task_row(columns, i, env, model_fields):
     columns["rng", "cached_gaussian"][i] = cached
     for key, field, index in model_fields:
         columns[key][i] = getattr(env.physics.named.model, field)[index]
+    export = getattr(env.task, "export_row", None)
+    if export is not None:
+        export(columns, i)
 
 
 def columns_to_state(columns, device, extra=None):
@@ -163,6 +166,9 @@ def restore_instance(env, values, i, cumulative):
     for key, (field, index) in MODEL_FIELDS.items():
         if key in values:
             getattr(physics.named.model, field)[index] = values[key][i]
+    restore = getattr(env.task, "restore_row", None)
+    if restore is not None:
+        restore(values, i)
     physics.data.qpos[:] = values["qpos"][i]
     physics.data.qvel[:] = values["qvel"][i]
     physics.data.time = values["time"][i].item()

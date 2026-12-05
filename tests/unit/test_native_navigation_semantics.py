@@ -21,7 +21,7 @@ def test_simple_point_maze_preserves_float64_action_continuation():
         )
 
 
-@pytest.mark.parametrize("name", ["TwoRoom", "Piecewise", "SimplePointMaze"])
+@pytest.mark.parametrize("name", ["TwoRoomTarget"])
 def test_uncertified_sampled_reset_variations_refuse(name):
     with se.make(name, num_envs=1, device="cpu") as env:
         with pytest.raises(NotImplementedError, match="sampled"):

@@ -93,7 +93,7 @@ def _scene():
 
 
 @functools.cache
-def _default_rgba():
+def default_rgba():
     """The colours of the source's unpainted rocket, pad and flame, in ``render/rgba`` row order."""
     import pybullet as bullet
 
@@ -138,8 +138,6 @@ class _Template:
             raise ValueError("Registered Rocket uses quaternion observations")
         if self.config.get("render_mode") not in (None, "rgb_array"):
             raise ValueError("Registered Rocket supports None or rgb_array")
-        if self.config.get("agent_hz", 40) != 40:
-            raise ValueError("Rocket simulation_backend='numba' steps at agent_hz=40; use 'pybullet'")
         self.env = RocketLandingEnv(**self.config)
         if self.env.max_steps + 2 < 2:
             raise ValueError("Rocket horizon must be positive")
@@ -395,7 +393,7 @@ class RocketNumbaAdapter(SimulatorAdapter):
 
     def _paint(self, selection, rocket_painted, pad_painted, values):
         """Set the drawn colours of a reset: the source's own painting, then any configured or explicit colour."""
-        self._rgba[:] = _default_rgba()
+        self._rgba[:] = default_rgba()
         for path in PAINTED:
             value, _, init, _ = self._variation[path]
             painted = (rocket_painted if path in _ROCKET_PARTS else pad_painted) | (
@@ -434,6 +432,7 @@ class RocketNumbaAdapter(SimulatorAdapter):
             max_displacement=self._template.env.max_displacement,
             max_steps=self._template.env.max_steps,
             sparse_reward=self._template.env.sparse_reward,
+            aviary_steps=self._template.env.env_step_ratio,
         )
         # The camera reads the link pose PyBullet cached before the last substep.
         _camera_poses(
@@ -453,7 +452,14 @@ class RocketNumbaAdapter(SimulatorAdapter):
             success = info["env_complete"]
         self._last = (reward, success)
         device = self.device
-        host = {("reward",): reward, ("success",): success, ("terminated",): terminated, ("truncated",): truncated}
+        host = {
+            ("reward",): reward,
+            ("success",): success,
+            ("out_of_bounds",): info["out_of_bounds"],
+            ("fatal_collision",): info["fatal_collision"],
+            ("terminated",): terminated,
+            ("truncated",): truncated,
+        }
         if capture_state:
             host.update({("state", *key): value for key, value in self._leaves().items()})
         moved = self._to_device(host)

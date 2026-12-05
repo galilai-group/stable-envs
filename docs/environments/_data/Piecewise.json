@@ -52,8 +52,8 @@
    "type": "Box",
    "reset": false,
    "shape": [1],
-   "low": 0.1,
-   "high": 50,
+   "low": 1.75,
+   "high": 10.5,
    "default": 5
   },
   {
@@ -91,6 +91,14 @@
    "default": 0
   },
   {
+   "path": "rendering.render_zones",
+   "type": "Discrete",
+   "reset": false,
+   "n": 2,
+   "start": 0,
+   "default": 0
+  },
+  {
    "path": "target.color",
    "type": "RGBBox",
    "reset": false,
@@ -109,12 +117,20 @@
    "default": 7
   },
   {
+   "path": "task.min_steps",
+   "type": "Discrete",
+   "reset": false,
+   "n": 100,
+   "start": 15,
+   "default": 25
+  },
+  {
    "path": "zones.bias_0",
    "type": "Box",
    "reset": false,
    "shape": [2],
-   "low": -10,
-   "high": 10,
+   "low": -4,
+   "high": 4,
    "default": [2, 0]
   },
   {
@@ -122,27 +138,63 @@
    "type": "Box",
    "reset": false,
    "shape": [2],
-   "low": -10,
-   "high": 10,
-   "default": [0, 2]
+   "low": -4,
+   "high": 4,
+   "default": [1.22465e-16, 2]
   },
   {
    "path": "zones.bias_2",
    "type": "Box",
    "reset": false,
    "shape": [2],
-   "low": -10,
-   "high": 10,
-   "default": [-2, 0]
+   "low": -4,
+   "high": 4,
+   "default": [-2, 2.44929e-16]
   },
   {
    "path": "zones.bias_3",
    "type": "Box",
    "reset": false,
    "shape": [2],
-   "low": -10,
-   "high": 10,
-   "default": [0, -2]
+   "low": -4,
+   "high": 4,
+   "default": [-3.67394e-16, -2]
+  },
+  {
+   "path": "zones.color_0",
+   "type": "RGBBox",
+   "reset": false,
+   "shape": [3],
+   "low": 0,
+   "high": 255,
+   "default": [255, 191, 191]
+  },
+  {
+   "path": "zones.color_1",
+   "type": "RGBBox",
+   "reset": false,
+   "shape": [3],
+   "low": 0,
+   "high": 255,
+   "default": [223, 255, 191]
+  },
+  {
+   "path": "zones.color_2",
+   "type": "RGBBox",
+   "reset": false,
+   "shape": [3],
+   "low": 0,
+   "high": 255,
+   "default": [191, 255, 255]
+  },
+  {
+   "path": "zones.color_3",
+   "type": "RGBBox",
+   "reset": false,
+   "shape": [3],
+   "low": 0,
+   "high": 255,
+   "default": [223, 191, 255]
   }
  ],
  "devices": {

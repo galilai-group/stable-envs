@@ -258,7 +258,9 @@ def test_reset_sets_or_samples_named_physics_and_restores_the_rest(cartpole):
     with pytest.raises(NotImplementedError, match="sampled variation leaves"):
         cartpole.reset(options={"variation": ["agent.color"]})
     with pytest.raises(NotImplementedError, match="variation_values"):
-        cartpole.reset(options={"variation_values": {"material.self": [1.0, 0.0, 0.0]}})
+        cartpole.reset(options={"variation_values": {"agent.color": [1.0, 0.0, 0.0]}})
+    # Appearance leaves are reset leaves too.
+    cartpole.reset(options={"variation_values": {"material.self": [1.0, 0.0, 0.0]}})
 
 
 def test_a_state_draws_its_own_frame_moving_physics():
@@ -294,7 +296,7 @@ def test_reset_refuses_leaves_it_cannot_set_on_envs_without_reset_options():
         env.reset(seed=0)
         assert (env._style["physics.gravity"] == 12.0).all()
         with pytest.raises(NotImplementedError, match="sampled variation leaves"):
-            env.reset(seed=0, options={"variation": ["pole.color"]})
+            env.reset(seed=0, options={"variation": ["rendering.antialias"]})
 
 
 @pytest.mark.parametrize(

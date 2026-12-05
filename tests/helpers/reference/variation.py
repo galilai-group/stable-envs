@@ -268,7 +268,7 @@ _PIECEWISE_SWM_ONLY = {
     "target.radius": "drawn only when render_target is on; see Piecewise",
     "target.position": "Piecewise carries it in the STATE",
     "rendering.render_target": "drawn by Piecewise, which carries the target in its State",
-    "rendering.render_zones": "selects Piecewise vs PiecewiseZones, which are separate classes",
+    "rendering.render_zones": "PiecewiseZones always draws the zone tint; Piecewise has the leaf",
 }
 _PIECEWISE_GATE = (
     "gated by tests/integration/test_variation_navigation.py against swm: reset State, rollout State and frames"
@@ -281,10 +281,24 @@ VARIATION_MAPS: dict[str, VariationMap] = {
     # them against swm.
     "TwoRoom": VariationMap(
         swm_id="swm/TwoRoom-v1",
-        identical=("agent.color", "agent.radius", "agent.speed", "agent.position", "target.position")
+        identical=(
+            "agent.color",
+            "agent.radius",
+            "agent.speed",
+            "agent.position",
+            "target.position",
+            "target.color",
+            "target.radius",
+            "rendering.render_target",
+            "wall.border_color",
+        )
         + _TWOROOM_STRUCTURE,
-        swm_only={k: v for k, v in _TWOROOM_SWM_ONLY.items() if k not in ("agent.position", "target.position")},
         dead_upstream=_MIN_STEPS_DEAD,
+        notes={
+            "rendering.render_target": "the target is drawn from the full State's hidden target; compact rows "
+            "alone cannot draw it. Gated by tests/unit/test_nav_tworoom_swm.py against swm",
+            "wall.border_color": "carried so that reset can sample it; swm reads it nowhere, and nor does TwoRoom",
+        },
     ),
     "TwoRoomTarget": VariationMap(
         swm_id="swm/TwoRoom-v1",
@@ -306,12 +320,10 @@ VARIATION_MAPS: dict[str, VariationMap] = {
             "target.position",
             "rendering.render_target",
             "rendering.render_bias_field",
+            "rendering.render_zones",
         )
-        + tuple(f"zones.bias_{i}" for i in range(4)),
-        swm_only={
-            "rendering.render_zones": _PIECEWISE_SWM_ONLY["rendering.render_zones"],
-            **{f"zones.color_{i}": "drawn only with render_zones; see PiecewiseZones" for i in range(4)},
-        },
+        + tuple(f"zones.bias_{i}" for i in range(4))
+        + tuple(f"zones.color_{i}" for i in range(4)),
         dead_upstream=_MIN_STEPS_DEAD,
         notes={
             "agent.position": "a per-environment reset leaf in State; " + _PIECEWISE_GATE,
@@ -320,6 +332,8 @@ VARIATION_MAPS: dict[str, VariationMap] = {
             "compact rows alone cannot draw it. " + _PIECEWISE_GATE,
             "rendering.render_bias_field": "the arrows are rasterised by the same Matplotlib Agg quiver "
             "as swm, so their pixels are exact only at the same Matplotlib version. " + _PIECEWISE_GATE,
+            "rendering.render_zones": "draws the zone tint under the border, as swm. Gated by "
+            "tests/unit/test_nav_piecewise_maze_swm.py against swm",
         },
     ),
     "PiecewiseZones": VariationMap(

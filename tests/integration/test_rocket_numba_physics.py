@@ -71,9 +71,9 @@ def kernel_fields(state, b):
     return {k: np.asarray(state[k][b], dtype=np.float64).copy() for k in keys}
 
 
-def run_source(kind, seed, sparse_reward=False):
+def run_source(kind, seed, sparse_reward=False, agent_hz=40):
     """Closed-loop source rollout: actions, body states, rewards, flags, observations and the start pose."""
-    env = RocketLandingEnv(render_mode=None, sparse_reward=sparse_reward)
+    env = RocketLandingEnv(render_mode=None, sparse_reward=sparse_reward, agent_hz=agent_hz)
     try:
         obs, _ = env.reset(seed=seed, options=OPTIONS[kind])
         rec = {
@@ -93,7 +93,7 @@ def run_source(kind, seed, sparse_reward=False):
             "complete": [],
             "oob": [],
         }
-        for t in range(MAX_STEPS):
+        for t in range(max(MAX_STEPS, env.max_steps + 2)):
             action = policy(kind, t, env)
             obs, reward, term, trunc, info = env.step(action.copy())
             rec["action"].append(action)
@@ -131,7 +131,7 @@ def start_columns(recs):
     }
 
 
-def run_kernel(recs, seeds, sparse_reward=False):
+def run_kernel(recs, seeds, sparse_reward=False, agent_hz=40):
     """Replay the source actions on the kernel, all rollouts in one batch, with the source noise streams."""
     num = len(recs)
     state = nk.new_state(num)
@@ -155,7 +155,15 @@ def run_kernel(recs, seeds, sparse_reward=False):
     live = everyone.copy()
     for t in range(steps):
         actions = np.stack([r["action"][t] if t < len(r["action"]) else np.zeros(7) for r in recs])
-        rew, term, trunc, info = nk.step(state, actions, None, live, sparse_reward=sparse_reward)
+        rew, term, trunc, info = nk.step(
+            state,
+            actions,
+            None,
+            live,
+            sparse_reward=sparse_reward,
+            max_steps=agent_hz * 30,
+            aviary_steps=120 // agent_hz,
+        )
         if t == SNAPSHOT_STEP:
             out["fields_step"] = [kernel_fields(state, b) for b in range(num)]
         for b in np.flatnonzero(live):
@@ -200,10 +208,10 @@ def quaternion_gap(a, b):
     return np.minimum(np.abs(a - b).max(-1), np.abs(a + b).max(-1))
 
 
-def compare(kinds_seeds, sparse_reward=False):
+def compare(kinds_seeds, sparse_reward=False, agent_hz=40):
     """Source and kernel rollouts for ``(kind, seed)`` pairs; return one summary row per rollout."""
-    recs = [run_source(kind, seed, sparse_reward) for kind, seed in kinds_seeds]
-    got = run_kernel(recs, [seed for _, seed in kinds_seeds], sparse_reward)
+    recs = [run_source(kind, seed, sparse_reward, agent_hz) for kind, seed in kinds_seeds]
+    got = run_kernel(recs, [seed for _, seed in kinds_seeds], sparse_reward, agent_hz)
     rows = []
     for b, ((kind, seed), rec) in enumerate(zip(kinds_seeds, recs, strict=True)):
         free = first_contact(rec)
@@ -296,6 +304,18 @@ def test_sparse_reward_follows_the_source():
         assert row["dreward"] < ATOL and row["dp"] < ATOL, row
         # only the pad terms pay: 5 - 0.3 |vz| at contact, and 3 more for a landing
         assert row["return_src"] == row["reward_src_end"]
+
+
+@pytest.mark.parametrize("agent_hz", [20, 60])
+def test_kernel_follows_the_source_at_other_agent_rates(agent_hz):
+    """A crash on the ground, a climb through the ceiling and a hover into the step limit of ``agent_hz * 30``."""
+    for row in compare([("smooth", 0), ("climb", 0), ("hover", 0)], agent_hz=agent_hz):
+        assert row["reset"] < ATOL, row
+        for key in ("dp", "dq", "dv", "dw", "dobs", "dreward"):
+            assert row[key] < ATOL, (key, row)
+        assert row["ours"] == row["src"] and row["end"] == row["steps"] - 1 and row["same_rng"], row
+    # The source truncates the step after ``step_count`` passes ``max_steps``.
+    assert row["src"][3] and row["steps"] == agent_hz * 30 + 2, row
 
 
 @pytest.mark.parametrize("seed", [0, 1, 12345])

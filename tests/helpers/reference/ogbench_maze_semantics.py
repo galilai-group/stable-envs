@@ -44,11 +44,11 @@ def _qpos_qvel(row):
 class _Official:
     """``gymnasium.make`` of the registered ogbench id, without its TimeLimit and checkers."""
 
-    def __init__(self, loco, maze, width, height):
+    def __init__(self, loco, maze, width, height, **kwargs):
         import gymnasium
         import ogbench  # noqa: F401
 
-        self.env = gymnasium.make(f"{loco}maze-{maze}-v0", width=width, height=height).unwrapped
+        self.env = gymnasium.make(f"{loco}maze-{maze}-v0", width=width, height=height, **kwargs).unwrapped
 
     def reset(self, **kwargs):
         return self.env.reset(**kwargs)
@@ -66,8 +66,22 @@ class _Official:
 
 class OGBMazeReference:
     def __init__(
-        self, num_envs=1, seed=0, *, width=224, height=224, loco="point", maze="large", source="swm", options=None
+        self,
+        num_envs=1,
+        seed=0,
+        *,
+        width=224,
+        height=224,
+        loco="point",
+        maze="large",
+        source="swm",
+        options=None,
+        env_kwargs=None,
     ):
+        """``options`` are the reset options of every environment, or a list with the options of each one.
+
+        ``env_kwargs`` are passed to the official env's constructor (``source="ogbench"`` only).
+        """
         self.num_envs = int(num_envs)
         self.options = options
         self.loco = loco
@@ -79,7 +93,7 @@ class OGBMazeReference:
             ]
             self.env_name = f"{loco.capitalize()}Maze"
         else:
-            self.envs = [_Official(loco, maze, width, height) for _ in range(self.num_envs)]
+            self.envs = [_Official(loco, maze, width, height, **(env_kwargs or {})) for _ in range(self.num_envs)]
             self.env_name = None
         self._global_rng = [np.random.RandomState(int(seed) + i).get_state() for i in range(self.num_envs)]
 
@@ -93,19 +107,24 @@ class OGBMazeReference:
             np.random.set_state(outside)
 
     def reset(self, seed=None):
+        """Reset every environment; ``seed`` is None, one int (environment ``i`` gets ``seed + i``) or one per environment."""
         for i, wrapper in enumerate(self.envs):
-            if seed is not None:
-                self._global_rng[i] = np.random.RandomState(int(seed) + i).get_state()
-            self._in_legacy_rng(
-                i, wrapper.reset, seed=None if seed is None else int(seed) + i, options=self._instance_options(i)
-            )
+            row = None if seed is None else int(seed) + i if np.ndim(seed) == 0 else int(seed[i])
+            if row is not None:
+                self._global_rng[i] = np.random.RandomState(row).get_state()
+            self._in_legacy_rng(i, wrapper.reset, seed=row, options=self._instance_options(i))
         return self.get_state()
 
     def _instance_options(self, instance):
         if self.options is None:
             return None
+        if isinstance(self.options, list):
+            return self.options[instance]
         values = self.options.get("variation_values", {})
-        return {**self.options, "variation_values": {k: np.asarray(v)[instance] for k, v in values.items()}}
+        options = {**self.options, "variation_values": {k: np.asarray(v)[instance] for k, v in values.items()}}
+        if isinstance(options.get("task_id"), (list, tuple)):
+            options["task_id"] = options["task_id"][instance]
+        return options
 
     def get_state(self):
         rows = []

@@ -6,6 +6,7 @@ import numpy as np
 import torch
 from tensordict import TensorDict
 
+from ...._core.seeding import row_seeds
 from ...._core.state_schema import Field, StateSchema
 from ...._execution.protocol import SimulatorAdapter
 from ...._execution.state_columns import owned_columns
@@ -81,7 +82,17 @@ def _split(fields, values):
     return out
 
 
-def _make_maze(loco, maze):
+#: The task arguments of OGBench's ``MazeEnv`` and their defaults there.
+TASK_DEFAULTS = {
+    "terminate_at_goal": True,
+    "success_timing": "post",
+    "add_noise_to_goal": True,
+    "reward_task_id": None,
+}
+
+
+def _make_maze(loco, maze, task=None):
+    """An OGBench maze with the task arguments ``task`` (see ``TASK_DEFAULTS``)."""
     from ogbench.locomaze.maze import make_maze_env
 
     return make_maze_env(
@@ -91,7 +102,29 @@ def _make_maze(loco, maze):
         ob_type="states",
         width=224,
         height=224,
+        **(task or {}),
     )
+
+
+def reset_seeds(seed, num_envs):
+    """The ``(num_envs,)`` seed of each environment, or None; NumPy's legacy RNG refuses a seed outside ``[0, 2**32)``."""
+    if seed is None:
+        return None
+    seeds = row_seeds(seed, num_envs)
+    # Check every environment's seed before any environment resets.
+    np.random.RandomState(int(seeds.min()))
+    np.random.RandomState(int(seeds.max()))
+    return seeds
+
+
+def reset_options(instance, task_ids, task_cells):
+    """The source's reset options of one environment: its ``task_id``, its ``task_info`` cells, or None."""
+    if task_ids is not None:
+        return {"task_id": int(task_ids[instance])}
+    if task_cells is not None:
+        init, goal = task_cells
+        return {"task_info": {"init_ij": tuple(init[instance].tolist()), "goal_ij": tuple(goal[instance].tolist())}}
+    return None
 
 
 # Clearance in world units between the ball and every wall below which an environment takes a full MuJoCo step.
@@ -229,14 +262,14 @@ class OGBMazeAdapter(SimulatorAdapter):
 
     process_attributes = ("action_dim",)
 
-    def __init__(self, num_envs, device="cpu", seed=0, *, loco="point", maze="large"):
+    def __init__(self, num_envs, device="cpu", seed=0, *, loco="point", maze="large", task=None):
         self.num_envs = int(num_envs)
         self.device = torch.device(device)
         self.loco, self.maze = loco, maze
         self.schema = maze_schema(loco)
         self._dtypes = {key: numpy_dtype(group.dtype) for key, group in self.schema.groups.items()}
         self._qpos, self._qvel, self.action_dim = BODIES[loco]
-        self.envs = [_make_maze(loco, maze) for _ in range(self.num_envs)]
+        self.envs = [_make_maze(loco, maze, task) for _ in range(self.num_envs)]
         self._global_rng = [np.random.RandomState(int(seed) + i).get_state() for i in range(self.num_envs)]
         # A point step outside the teleport maze draws no random numbers, so the environments step in one loop.
         self._point = loco == "point" and all(env._teleport_info is None for env in self.envs)
@@ -254,12 +287,19 @@ class OGBMazeAdapter(SimulatorAdapter):
         if self._closed:
             raise RuntimeError("OGBMazeAdapter is closed")
 
-    def reset(self, seed=None):
+    def reset(self, seed=None, task_ids=None, task_cells=None):
+        """Reset every environment with the source's reset; ``seed`` is None, one int or one int per environment.
+
+        ``task_ids`` (one per environment) are the source's ``task_id`` option, and ``task_cells`` (start and goal
+        cells, ``(num_envs, 2)`` each) its ``task_info`` option.
+        """
         self._check_open()
+        seeds = reset_seeds(seed, self.num_envs)
         for i, env in enumerate(self.envs):
-            if seed is not None:
-                self._global_rng[i] = np.random.RandomState(int(seed) + i).get_state()
-            self._in_legacy_rng(i, env.reset, seed=None if seed is None else int(seed) + i)
+            if seeds is not None:
+                self._global_rng[i] = np.random.RandomState(int(seeds[i])).get_state()
+            options = reset_options(i, task_ids, task_cells)
+            self._in_legacy_rng(i, env.reset, seed=None if seeds is None else int(seeds[i]), options=options)
         return self.get_state()
 
     def _in_legacy_rng(self, instance, function, *args, **kwargs):

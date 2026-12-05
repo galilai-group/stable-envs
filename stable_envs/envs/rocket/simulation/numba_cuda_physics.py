@@ -15,12 +15,13 @@ from numba import cuda
 from ...._core.numba_cache import install as _install_numba_cache
 from .numba_physics import (
     _ORDER,
+    AVIARY_STEPS_PER_AGENT_STEP,
     FIELDS,
     HULL_VERTICES,
     MAX_CONTACTS,
     NOISE_PER_SETTLE,
-    NOISE_PER_STEP,
     START_FUEL,
+    SUBSTEPS_PER_AVIARY_STEP,
     _agent_step,
     _settle_env,
     _start_env,
@@ -42,6 +43,7 @@ def _step_cuda(
     pad_contact, reward, step_count, termination, truncation, out_of_bounds, fatal_collision, env_complete,
     start_pos, start_orn,
     actions, noise, rng, draw, active, noise_used, crel, ceiling, max_displacement, max_steps, sparse_reward,
+    aviary_steps,
 ):  # fmt: skip
     b = cuda.grid(1)
     if b < pos.shape[0] and active[b]:
@@ -53,7 +55,7 @@ def _step_cuda(
             pad_contact, reward, step_count, termination, truncation, out_of_bounds, fatal_collision, env_complete,
             start_pos, start_orn,
             actions, noise, rng, draw, noise_used, HULL_VERTICES, crel[b], ceiling, max_displacement, max_steps,
-            sparse_reward,
+            sparse_reward, aviary_steps,
         )  # fmt: skip
 
 
@@ -182,6 +184,7 @@ def step(
     max_displacement: float = 200.0,
     max_steps: int = 1200,
     sparse_reward: bool = False,
+    aviary_steps: int = AVIARY_STEPS_PER_AGENT_STEP,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, dict[str, torch.Tensor]]:
     """``numba_physics.step`` on CUDA tensors, with the same arguments and results."""
     launch = _launch(state)
@@ -190,11 +193,12 @@ def step(
     active = _device(active, launch, torch.bool)
     if tuple(actions.shape) != (num_envs, 7) or tuple(active.shape) != (num_envs,):
         raise ValueError("Rocket step expects actions (B, 7) and active (B,)")
-    noise_array, draw = _noise(noise, launch, (num_envs, NOISE_PER_STEP), "step")
+    noise_array, draw = _noise(noise, launch, (num_envs, SUBSTEPS_PER_AVIARY_STEP * int(aviary_steps)), "step")
     noise_used = torch.zeros(num_envs, dtype=torch.int64, device=launch.device)
     _step_cuda[launch.blocks, THREADS_PER_BLOCK, _stream(launch.device)](
         *launch.arrays, cuda.as_cuda_array(actions), noise_array, launch.rng, draw, cuda.as_cuda_array(active),
         cuda.as_cuda_array(noise_used), launch.crel, float(ceiling), float(max_displacement), int(max_steps), bool(sparse_reward),
+        int(aviary_steps),
     )  # fmt: skip
     info = {
         "out_of_bounds": state["out_of_bounds"].clone(),

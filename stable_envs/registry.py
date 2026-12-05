@@ -6,6 +6,7 @@ import importlib
 import importlib.util
 import math
 import pkgutil
+import re
 import traceback
 from typing import Any
 
@@ -21,6 +22,18 @@ from .env import (
 
 #: Canonical Python class names are registry keys.
 REGISTRY: dict[str, type[Env]] = {}
+#: ``(class name pattern, reason)`` of source tasks that a family does not have as classes yet.
+_UNSUPPORTED: list[tuple[re.Pattern, str]] = []
+
+
+def refuse(pattern: str, reason: str) -> None:
+    """Make a lookup of a class name that fully matches ``pattern`` raise NotImplementedError with ``reason``."""
+    _UNSUPPORTED.append((re.compile(pattern), reason))
+
+
+def unsupported_reason(name: str) -> str | None:
+    """The reason that ``refuse`` gave for ``name``, or None."""
+    return next((reason for pattern, reason in _UNSUPPORTED if pattern.fullmatch(name)), None)
 
 
 def check_fidelity_declaration(cls: type[Env]) -> None:
@@ -175,6 +188,9 @@ def _resolve(name: str) -> type[Env]:
     cls = REGISTRY.get(name)
     if cls is not None:
         return cls
+    reason = unsupported_reason(name)
+    if reason is not None:
+        raise NotImplementedError(f"{name} is not available: {reason}")
     for prefix, module, extra in _FAMILY_PREFIXES:
         if name.startswith(prefix) and module in _IMPORT_ERRORS:
             raise KeyError(

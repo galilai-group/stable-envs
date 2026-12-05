@@ -73,11 +73,30 @@ SimplePointMaze draws a `Scene2D` that reproduces its Matplotlib figure in each 
 
 Every class has `agent.color`, `agent.radius`, `agent.speed` and `background.color` [variation leaves](../tutorials/variation.md). The other leaves set the layout: the wall and doors of TwoRoom, the zone biases of Piecewise and the walls of SimplePointMaze. `env.dynamics_variation_leaves` lists the leaves that change the dynamics.
 
+TwoRoom, Piecewise and SimplePointMaze have every leaf of their source class, and PiecewiseZones has the leaves of the source Piecewise that it draws. `reset(seed, options={"variation": [...]})` samples the named leaves for each environment from the distributions of the source, in its order. `["all"]` samples every leaf, and a group name, such as `"door"` or `"walls"`, samples the leaves of the group. `variation_values` sets every leaf. An int seed gives each environment the values that the source draws with that seed.
+
+Some leaves have a rule of the source. A sampled leaf with a rule is sampled again until its value obeys the rule. A sampled group is sampled again until every leaf of the group obeys its rule, and `["all"]` does the same for all the leaves:
+
+| Class | Leaf | Rule |
+|---|---|---|
+| TwoRoom | `door.size` | One of the first `door.number` doors has a half-extent of at least 1.1 times `agent.radius`. |
+| TwoRoom | `agent.position` | The start position is not in the band of the wall. |
+| SimplePointMaze | `agent.position`, `goal.position` | The disc does not touch one of the first `walls.number` walls. |
+| SimplePointMaze | `walls.positions` | Each of the first `walls.number` walls is in the arena and touches neither the agent disc nor the goal disc. |
+
+When the options sample a leaf of a rule and keep a leaf that the rule reads at its value, the reset can break the rule. Then the reset raises `ValueError` where the source raises `AssertionError`, and the variation does not change. Sample the dependent leaves together, for example `["agent.radius", "door.size"]` or `["walls", "agent", "goal"]`. A SimplePointMaze reset without `options["variation"]` does not check the rules of the leaves from `set_variation`. `wall.border_color` and `task.min_steps` have no effect, also in the source.
+
+TwoRoom, TwoRoomTarget, Piecewise, PiecewiseZones and SimplePointMaze take one seed for each environment. `reset(seed=seeds, rows=rows)` starts each selected environment from its own seed in one call.
+
+The scalar leaves of SimplePointMaze, such as `agent.radius`, have the shape `(1,)`. The source gives them the shape `()`. The values and the variation rows are the same.
+
 ## Classes
 
 ### TwoRoom
 
-A wall with doors splits the arena into two rooms, and the agent moves through a door to a target in the other room. The target is invisible in the frame. The state keeps its position, and a restored state keeps the task.
+A wall with doors splits the arena into two rooms, and the agent moves through a door to a target in the other room. The target is invisible in the frame by default. The state keeps its position, and a restored state keeps the task.
+
+Set the `rendering.render_target` leaf to 1 to draw the target, as the source draws it with `render_target=True`. The task stays the same. The renderer reads the target from the full state, so `render()` and `render(state)` draw it and compact rows from `sample_states` raise `ValueError`. Rows from `goal_render_state` draw the target under the agent. The `target.color` and `target.radius` leaves set its appearance.
 
 **Success:** the episode terminates when the agent is less than 16 px from the target.
 
@@ -91,7 +110,9 @@ This class draws the TwoRoom arena with a visible target, and the target positio
 
 ### Piecewise
 
-The arena is one open room with four zones, and each zone adds a motion bias to the agent. By default the zones and the target are invisible in the frame, and the `rendering.render_bias_field` and `rendering.render_target` leaves draw them.
+The arena is one open room with zones, and each zone adds a motion bias to the agent. The `grid_n` argument splits the arena into `grid_n` × `grid_n` zones, as the `grid_n` argument of the source does. The default is 2, which gives four zones. Zone `i = row * grid_n + column` has the `zones.bias_<i>` and `zones.color_<i>` leaves, so the number of leaves changes with `grid_n`.
+
+By default the zones and the target are invisible in the frame. The `rendering.render_zones` leaf draws each zone with its `zones.color_<i>`, the `rendering.render_target` leaf draws the target, and the `rendering.render_bias_field` leaf draws the bias arrows, as the source draws them. With `rendering.render_target` set to 1, rows from `goal_render_state` draw the target under the agent, as the source draws its target image.
 
 **Success:** the episode terminates when the agent is less than 16 px from the target.
 
@@ -99,13 +120,19 @@ The arena is one open room with four zones, and each zone adds a motion bias to 
 
 ### PiecewiseZones
 
-This class draws the Piecewise arena with a different color for each zone.
+This class draws the Piecewise arena with a different color for each zone. It takes the `grid_n` argument of Piecewise.
 
 <!-- env: PiecewiseZones -->
 
 ### SimplePointMaze
 
-A point moves in a 5 × 5 arena with rectangular walls toward a visible goal. The frame is 500 × 500 px, as in the source's Matplotlib figure.
+A point moves in a 5 × 5 arena with rectangular walls toward a goal. The frame is 500 × 500 px, as in the source's Matplotlib figure.
+
+The `max_walls`, `min_walls`, `wall_min_size` and `wall_max_size` arguments set the walls, as the arguments of the same names of the source do. `walls.shape` and `walls.positions` hold `max_walls` walls, `walls.number` is from `min_walls` to `max_walls`, and the sides of a wall are from `wall_min_size` to `wall_max_size`. The defaults are 6, 4, 0.5 and 1.5. The default variation has 5 walls at positions from a fixed seed, as in the source. If these walls break the wall rule, or if 5 is not from `min_walls` to `max_walls`, the constructor raises `ValueError`. The source raises `AssertionError` then.
+
+The goal is visible by default. Set the `rendering.show_goal` leaf to 0 to hide it in the frames and in `info.goal`, as the source hides it with `show_goal=False`. The goal stays the task, and `goal.color` keeps its value.
+
+`goal_render_state(state)` returns the goal frame as compact rows: the agent at `task.cached_goal_agent_position` and the goal at `goal.position`. `render` draws them as the source draws its goal image.
 
 **Success:** the episode terminates when the agent is inside the goal radius. The reward is 1 at the goal and -0.01 for every other step.
 

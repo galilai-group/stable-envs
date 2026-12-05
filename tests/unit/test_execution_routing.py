@@ -25,7 +25,8 @@ def _classic(monkeypatch, target, batch, device):
     from stable_envs.envs.classic_control.simulation import execution, process
 
     monkeypatch.setattr(process, "AcrobotProcessAdapter", _process)
-    return execution.make_classic_adapter(target, batch, device, 17, _local), (target, batch, device, 17), {}, {}
+    routed = execution.make_classic_adapter(target, batch, device, 17, _local)
+    return routed, (target, batch, device, 17), {}, {"task": None, "max_episode_steps": None}
 
 
 def _fetch(monkeypatch, target, batch, device):

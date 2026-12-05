@@ -301,8 +301,10 @@ def test_set_task_refuses_bad_arguments():
         env.reset(seed=0)
         with pytest.raises(ValueError, match="seed"):
             env.set_task([0, 1], seed=[1])
-        with pytest.raises(ValueError, match="takes no options"):
+        with pytest.raises(NotImplementedError, match="p_stack"):
             env.set_task([0], seed=[1], options={"p_stack": 0.1})
+        with pytest.raises(ValueError, match="takes no options"):
+            env.set_task([0], seed=[1], options={"target": "cube"})
         with pytest.raises(ValueError, match="distinct"):
             env.set_task([0, 0], seed=[1, 2])
         with pytest.raises(ValueError, match="mask"):

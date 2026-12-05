@@ -49,8 +49,53 @@ def _task_goal(goal, mode):
     return goal
 
 
+def _observation(info, i, layout):
+    """OGBench's ``compute_observation`` with ``ob_type="states"`` of row ``i``, from its ``compute_ob_info`` values."""
+    center, scaler = np.array([0.425, 0.0, 0.0]), 10.0
+    at = {key: value[i] for key, value in info.items()}
+    ob = [
+        at["proprio/joint_pos"],
+        at["proprio/joint_vel"],
+        (at["proprio/effector_pos"] - center) * scaler,
+        np.cos(at["proprio/effector_yaw"]),
+        np.sin(at["proprio/effector_yaw"]),
+        at["proprio/gripper_opening"] * 3.0,
+        at["proprio/gripper_contact"],
+    ]
+    for k in range(len(layout.cubes)):
+        yaw = at[f"privileged/block_{k}_yaw"]
+        ob.extend(
+            [
+                (at[f"privileged/block_{k}_pos"] - center) * scaler,
+                at[f"privileged/block_{k}_quat"],
+                np.cos(yaw),
+                np.sin(yaw),
+            ]
+        )
+    if layout.scene:
+        for k in range(len(layout.buttons)):
+            ob.extend(
+                [
+                    np.eye(2)[at[f"privileged/button_{k}_state"]],
+                    at[f"privileged/button_{k}_pos"] * 120.0,
+                    at[f"privileged/button_{k}_vel"],
+                ]
+            )
+        ob.extend(
+            [
+                at["privileged/drawer_pos"] * 18.0,
+                at["privileged/drawer_vel"],
+                at["privileged/window_pos"] * 15.0,
+                at["privileged/window_vel"],
+            ]
+        )
+    return np.concatenate(ob)
+
+
 def manipulation_info(layout: InfoLayout, state, device) -> TensorDict:
-    """``compute_ob_info`` of each batch row of ``state``, then ``success`` and the reset's ``goal``.
+    """``compute_ob_info`` of each batch row of ``state``, then ``success``, the reset's ``goal`` and ``observation``.
+
+    ``observation`` is the vector of OGBench's ``compute_observation`` with ``ob_type="states"``.
 
     The State holds the site poses and the gripper pad force that the upstream step left in ``MjData``, so no
     MuJoCo call runs. Yaw angles and the contact norm are computed one row at a time, with the upstream calls.
@@ -138,4 +183,5 @@ def manipulation_info(layout: InfoLayout, state, device) -> TensorDict:
             "goal": _task_goal(get("task/goal_observation"), get("task/mode").reshape(n)),
         }
     )
+    info["observation"] = np.stack([_observation(info, i, layout) for i in range(n)])
     return host_arrays_tensordict(info, n, device)

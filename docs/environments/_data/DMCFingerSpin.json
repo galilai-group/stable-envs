@@ -24,11 +24,29 @@
   {
    "key": "dmc_finger_spin",
    "leaves": 3,
-   "numel": 640,
+   "numel": 644,
    "dtypes": ["bool", "float64", "int64"]
   }
  ],
  "variation": [
+  {
+   "path": "agent.fingertip_density",
+   "type": "Box",
+   "reset": false,
+   "shape": [1],
+   "low": 500,
+   "high": 1500,
+   "default": 1000
+  },
+  {
+   "path": "agent.proximal_density",
+   "type": "Box",
+   "reset": false,
+   "shape": [1],
+   "low": 500,
+   "high": 1500,
+   "default": 1000
+  },
   {
    "path": "camera.fovy_scale",
    "type": "Box",
@@ -52,7 +70,7 @@
    "type": "Box",
    "reset": false,
    "shape": [1],
-   "low": 0.2,
+   "low": 0,
    "high": 1.8,
    "default": 1
   },
@@ -91,6 +109,41 @@
    "low": 0,
    "high": 1,
    "default": [0.7, 0.5, 0.3]
+  },
+  {
+   "path": "spinner.color",
+   "type": "Box",
+   "reset": false,
+   "shape": [3],
+   "low": 0,
+   "high": 1,
+   "default": [0.7, 0.5, 0.3]
+  },
+  {
+   "path": "spinner.density",
+   "type": "Box",
+   "reset": false,
+   "shape": [1],
+   "low": 500,
+   "high": 1500,
+   "default": 1000
+  },
+  {
+   "path": "spinner.friction",
+   "type": "Box",
+   "reset": false,
+   "shape": [1],
+   "low": 0,
+   "high": 1,
+   "default": 0.1
+  },
+  {
+   "path": "target.shape",
+   "type": "Discrete",
+   "reset": false,
+   "n": 2,
+   "start": 0,
+   "default": 1
   }
  ],
  "devices": {

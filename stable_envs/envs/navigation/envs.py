@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import colorsys
+import functools
 import math
 
 import numpy as np
@@ -9,12 +11,15 @@ from tensordict import TensorDict
 
 from ... import tuning
 from ..._core.graph_step import GraphStep
+from ..._core.reset_tree import PathSeeder
+from ..._core.reset_tree import sample as sample_space
+from ..._core.seeding import per_row, row_seed_list
 from ..._core.state_schema import Field, StateSchema
 from ..._core.style import StyleTensor
 from ..._core.tensordicts import build_tensordict, leaf_tree, pack_to_device, to_device
 from ..._execution import host_render
 from ..._execution.backends import BackendPair
-from ...env import Env, ResetLeaf, check_drawn_fields, check_states
+from ...env import Env, ResetLeaf, _instance_value, check_drawn_fields, check_states
 from ...registry import register
 from ...render import _resources as _RES
 from ...render.scene import Scene2D, SceneBuilder
@@ -49,13 +54,28 @@ WALL_AXIS = 1  # 1 = vertical wall, 0 = horizontal
 N_DOORS = 1
 DOOR_POS = (49.0, 49.0, 49.0)
 DOOR_SIZE = (14.0, 14.0, 14.0)
-# Reference HSV zone colors, scaled by 255 and truncated to integers.
-ZONE_C = ((255, 191, 191), (223, 255, 191), (191, 255, 255), (223, 191, 255))
-# Per-zone motion bias; these vectors affect dynamics rather than rendering.
-ZONE_BIAS = ((2.0, 0.0), (0.0, 2.0), (-2.0, 0.0), (-0.0, -2.0))
-
 POS_LO = float(BORDER)
 POS_HI = float(IMG - BORDER - 1)
+
+
+def _zone_colors(zones: int) -> tuple[tuple[int, int, int], ...]:
+    """The source's default zone tints: evenly spaced pastel hues, scaled by 255 and truncated to integers."""
+    out = []
+    for i in range(zones):
+        r, g, b = colorsys.hsv_to_rgb(i / zones, 0.25, 1.0)
+        out.append((int(r * 255), int(g * 255), int(b * 255)))
+    return tuple(out)
+
+
+def _zone_biases(zones: int) -> tuple[tuple[float, ...], ...]:
+    """The source's default zone biases: float32 vectors of length 2 at evenly spaced angles."""
+    angles = [2.0 * math.pi * i / zones for i in range(zones)]
+    return tuple(tuple(float(np.float32(v)) for v in (2.0 * math.cos(a), 2.0 * math.sin(a))) for a in angles)
+
+
+ZONE_C = _zone_colors(N_ZONES)
+# Per-zone motion bias; these vectors affect dynamics rather than rendering.
+ZONE_BIAS = _zone_biases(N_ZONES)
 
 
 def _grids(device) -> tuple[torch.Tensor, torch.Tensor]:
@@ -76,21 +96,21 @@ def _border_mask(device) -> torch.Tensor:
     return m
 
 
-def _zone_map(device) -> torch.Tensor:
+def _zone_map(device, grid_n: int = GRID_N) -> torch.Tensor:
     """Return Piecewise zone indices ``(H, W)``, with -1 outside the playfield."""
     z = torch.full((IMG, IMG), -1, dtype=torch.long, device=device)
     play = IMG - 2 * BORDER
-    for row in range(GRID_N):
-        for col in range(GRID_N):
-            y0 = BORDER + int(row * play / GRID_N)
-            y1 = BORDER + int((row + 1) * play / GRID_N)
-            x0 = BORDER + int(col * play / GRID_N)
-            x1 = BORDER + int((col + 1) * play / GRID_N)
-            z[y0:y1, x0:x1] = row * GRID_N + col
+    for row in range(grid_n):
+        for col in range(grid_n):
+            y0 = BORDER + int(row * play / grid_n)
+            y1 = BORDER + int((row + 1) * play / grid_n)
+            x0 = BORDER + int(col * play / grid_n)
+            x1 = BORDER + int((col + 1) * play / grid_n)
+            z[y0:y1, x0:x1] = row * grid_n + col
     return z
 
 
-def _bias_field_rgba(biases) -> np.ndarray:
+def _bias_field_rgba(biases, grid_n: int = GRID_N) -> np.ndarray:
     """Draw the per-zone bias arrows as uint8 RGBA ``(H, W, 4)`` with Matplotlib Agg.
 
     The reference rasterizes a quiver plot, so the arrows are reproduced by the same
@@ -105,11 +125,11 @@ def _bias_field_rgba(biases) -> np.ndarray:
     samples = 3
     play = IMG - 2 * BORDER
     xs, ys, us, vs = [], [], [], []
-    for row in range(GRID_N):
-        for col in range(GRID_N):
-            bx, by = (float(v) for v in biases[row * GRID_N + col])
-            y_lo, y_hi = BORDER + row * play / GRID_N, BORDER + (row + 1) * play / GRID_N
-            x_lo, x_hi = BORDER + col * play / GRID_N, BORDER + (col + 1) * play / GRID_N
+    for row in range(grid_n):
+        for col in range(grid_n):
+            bx, by = (float(v) for v in biases[row * grid_n + col])
+            y_lo, y_hi = BORDER + row * play / grid_n, BORDER + (row + 1) * play / grid_n
+            x_lo, x_hi = BORDER + col * play / grid_n, BORDER + (col + 1) * play / grid_n
             for si in range(samples):
                 for sj in range(samples):
                     xs.append(x_lo + (sj + 0.5) * (x_hi - x_lo) / samples)
@@ -125,7 +145,7 @@ def _bias_field_rgba(biases) -> np.ndarray:
     ax.axis("off")
     fig.patch.set_alpha(0.0)
     ax.patch.set_alpha(0.0)
-    scale = 5.0 * math.sqrt(2) / (play / GRID_N * 0.15)
+    scale = 5.0 * math.sqrt(2) / (play / grid_n * 0.15)
     ax.quiver(
         xs,
         ys,
@@ -196,6 +216,282 @@ def _nest(leaves: dict) -> dict:
 
 
 _WALL_RESET_PATHS = ("wall.axis", "wall.thickness", "agent.radius")
+#: The sampling order of the source TwoRoom. A leaf's sampling rule reads only leaves before it.
+_TWO_ROOM_ORDER = (
+    "background.color",
+    "wall.color",
+    "wall.border_color",
+    "wall.thickness",
+    "wall.axis",
+    "agent.color",
+    "agent.radius",
+    "agent.position",
+    "agent.speed",
+    "door.color",
+    "door.number",
+    "door.size",
+    "door.position",
+    "task.min_steps",
+    "target.color",
+    "target.radius",
+    "target.position",
+    "rendering.render_target",
+)
+_TWO_ROOM_LEAVES = frozenset(_TWO_ROOM_ORDER) - {"agent.position", "target.position"}
+_DOOR_FIT_PATHS = frozenset({"door.number", "door.size", "agent.radius"})
+_FLAG = "rendering.render_target"
+
+
+def _door_fits(sizes, number, radius) -> bool:
+    """The door rule of the source: one of the first ``number`` doors has a half-extent of at least 1.1 radii."""
+    radius = float(np.asarray(radius).reshape(-1)[0])
+    number = int(np.asarray(number).reshape(-1)[0])
+    return any(float(size) >= 1.1 * radius for size in np.asarray(sizes).reshape(-1)[:number])
+
+
+def _piecewise_order(zones: int) -> tuple[str, ...]:
+    """The sampling order of the source Piecewise with ``zones`` zones."""
+    return (
+        "background.color",
+        "border.color",
+        "agent.color",
+        "agent.radius",
+        "agent.position",
+        "agent.speed",
+        "task.min_steps",
+        "target.color",
+        "target.radius",
+        "target.position",
+        "rendering.render_bias_field",
+        "rendering.render_target",
+        "rendering.render_zones",
+        *(f"zones.bias_{i}" for i in range(zones)),
+        *(f"zones.color_{i}" for i in range(zones)),
+    )
+
+
+#: The sampling order of the source SimplePointMaze. Its agent and goal groups draw their leaves in key order.
+_MAZE_ORDER = (
+    "agent.color",
+    "agent.position",
+    "agent.radius",
+    "agent.speed",
+    "goal.color",
+    "goal.position",
+    "goal.radius",
+    "walls.number",
+    "walls.color",
+    "walls.shape",
+    "walls.positions",
+    "background.color",
+)
+
+
+class _Refused(Exception):
+    """A draw or a final check that breaks a rule of the source; the source raises then too."""
+
+
+class _SourceSampler:
+    """Draw variation leaves as the source's variation space draws them.
+
+    Each leaf has its own generator, seeded from the row seed as the source seeds its space. The named leaves draw in
+    the source's order. A leaf with a rule draws again until its value keeps the rule. A named group draws its leaves,
+    and draws all of them again until every leaf of the group keeps its rule; ``["all"]`` does so for every group.
+
+    Args:
+        tree: A Gymnasium Dict with the distributions and the key order of the source's variation space.
+        order: The leaf paths to draw, in the source's order; the leaves of a group are next to each other.
+        rule: ``rule(path, value, held)``, whether ``value`` of leaf ``path`` keeps its rule with the ``held`` values.
+        reads: ``{path: leaves}`` of the leaves that have a rule, and the leaves that each rule reads.
+    """
+
+    def __init__(self, tree, order, rule=None, reads=None):
+        self.order = tuple(order)
+        self.groups: dict[str, list[str]] = {}
+        for path in self.order:
+            self.groups.setdefault(path.split(".")[0], []).append(path)
+        self.rule = rule
+        self.reads = dict(reads or {})
+        self.seeder = PathSeeder(tree, self.order)
+        self.nodes = {}
+        for path in self.order:
+            node = tree
+            for part in path.split("."):
+                node = node[part]
+            self.nodes[path] = node
+
+    def width(self, path) -> int:
+        return int(np.prod(self.nodes[path].shape))
+
+    def held(self, values) -> dict:
+        """``{path: value}`` with each value in the dtype and shape of the source's leaf."""
+        out = {}
+        for path, value in values.items():
+            node = self.nodes[path]
+            if isinstance(node, gym_spaces.Discrete):
+                out[path] = np.int64(np.asarray(value).reshape(-1)[0])
+            else:
+                out[path] = np.asarray(value).astype(node.dtype).reshape(node.shape)
+        return out
+
+    def _keeps(self, path, value, held) -> bool:
+        return path not in self.reads or bool(self.rule(path, value, held))
+
+    def leaf(self, path, held, keep: bool = True):
+        """Draw ``path`` until its value keeps its rule; ``keep`` stores the value in ``held``."""
+        node = self.nodes[path]
+        for _ in range(1000):
+            value = np.asarray(sample_space(node))
+            if self._keeps(path, value, held):
+                if keep:
+                    held[path] = value
+                return value
+        raise _Refused(f"{path} found no value that keeps its rule in 1000 draws")
+
+    def group(self, items, held) -> None:
+        """Draw ``items``, group names or leaves, until every leaf under them keeps its rule."""
+        leaves = [path for item in items for path in self.groups.get(item, [item])]
+        for _ in range(1000):
+            for item in items:
+                if item in self.groups:
+                    self.group(self.groups[item], held)
+                else:
+                    self.leaf(item, held)
+            if all(self._keeps(path, held[path], held) for path in leaves):
+                return
+        raise _Refused(f"{', '.join(items)} found no values that keep their rules in 1000 draws")
+
+    def draw(self, seed, held, names) -> set:
+        """Seed the leaves with ``seed`` and draw ``names`` into ``held``; return the leaves drawn."""
+        self.seeder.seed(seed)
+        names = set(names)
+        if names == {"all"}:
+            self.group(list(self.groups), held)
+            return set(self.order)
+        drawn: set = set()
+        for group, leaves in self.groups.items():
+            if group in names:
+                self.group(leaves, held)
+                drawn.update(leaves)
+            for path in leaves:
+                if path in names:
+                    self.leaf(path, held)
+                    drawn.add(path)
+        return drawn
+
+    def check(self, held, changed) -> None:
+        """Refuse when a rule that reads a ``changed`` leaf does not hold."""
+        changed = set(changed)
+        for path, reads in self.reads.items():
+            if path in held and reads & changed and not self.rule(path, held[path], held):
+                raise _Refused(f"the values break the rule of {path}")
+
+
+class _SourceVariation:
+    """Reset sampling of every source leaf, as the source samples it.
+
+    ``reset(options={"variation": names})`` takes leaf paths, group names such as ``"agent"``, or ``["all"]``. The
+    leaves draw from the distributions of the source, in its order and with its rules, and an int seed draws the
+    values that the source draws with that seed. ``variation_values`` sets every leaf.
+    """
+
+    #: Whether the sampler also draws the reset leaves; otherwise ``Env.draw_reset_values`` draws them.
+    _draws_reset_leaves = False
+    #: ``{path: leaves}`` of the leaves with a rule, and the leaves that the rule reads.
+    _rule_reads: dict = {}
+    #: ``{path: text}`` that states the rule of each leaf in a refusal.
+    _rule_text: dict = {}
+    #: The ``options["variation"]`` names of the reset in progress.
+    _variation_names = None
+
+    row_seeds = True
+
+    def _source_rule(self, path, value, held) -> bool:
+        return True
+
+    def _source_paths(self) -> tuple[str, ...]:
+        """The source order of the leaves that this class has."""
+        cached = self.__dict__.get("_source_paths_cache")
+        if cached is None:
+            have = set(self._style.layout) | {leaf.path for leaf in self.reset_leaves}
+            cached = self.__dict__["_source_paths_cache"] = tuple(p for p in self._source_order() if p in have)
+        return cached
+
+    @property
+    def reset_sample_paths(self) -> frozenset[str]:
+        return frozenset(p for p in self._source_paths() if p in self._style.layout)
+
+    @property
+    def reset_value_paths(self) -> frozenset[str]:
+        return frozenset(self._style.layout)
+
+    def _sampler(self) -> _SourceSampler:
+        sampler = self.__dict__.get("_source_sampler")
+        if sampler is None:
+            skip = () if self._draws_reset_leaves else {leaf.path for leaf in self.reset_leaves}
+            order = [p for p in self._source_paths() if p not in skip]
+            reads = {path: frozenset(leaves) for path, leaves in self._rule_reads.items() if path in order}
+            sampler = _SourceSampler(self.reset_tree_factory(), order, self._source_rule, reads)
+            self.__dict__["_source_sampler"] = sampler
+        return sampler
+
+    def _reset_request(self, options):
+        """Resolve variation names: ``["all"]`` names every leaf, and a group such as ``"agent"`` its leaves."""
+        names = (options or {}).get("variation")
+        if isinstance(names, (list, tuple)):
+            order = self._source_paths()
+            chosen = set(names)
+            if chosen == {"all"}:
+                leaves: tuple = order
+            else:
+                leaves = tuple(p for p in order if p in chosen or p.split(".")[0] in chosen)
+                groups = {p.split(".")[0] for p in order}
+                leaves += tuple(sorted(chosen - set(order) - groups, key=str))
+            options = {**options, "variation": leaves}
+        return super()._reset_request(options)
+
+    def draw_reset_values(self, seed=None, options=None):
+        names = (options or {}).get("variation")
+        self._variation_names = tuple(names) if isinstance(names, (list, tuple)) else None
+        try:
+            return super().draw_reset_values(seed, options)
+        finally:
+            self._variation_names = None
+
+    def _held_rows(self, sampler) -> list[dict]:
+        """The values of each row before the draws: the defaults, as the source resets its space before it draws."""
+        defaults = self._default_style.for_batch(self.B, owner=f"{type(self).__name__}.reset")
+        columns = {
+            p: defaults[p].detach().cpu().numpy().reshape(self.B, -1) for p in sampler.order if p in defaults.layout
+        }
+        starts = {leaf.path: leaf.default for leaf in self.reset_leaves if leaf.path in sampler.nodes}
+        return [sampler.held({**{p: v[i] for p, v in columns.items()}, **starts}) for i in range(self.B)]
+
+    def _refusal(self, instance: int, refusal: _Refused) -> ValueError:
+        path = next((p for p in self._rule_text if p in str(refusal)), None)
+        detail = f": {self._rule_text[path]}" if path else ""
+        return ValueError(f"{type(self).__name__}.reset: environment {instance}: {refusal}{detail}")
+
+    def _sample_variation_leaves(self, paths, seed):
+        """Draw the named leaves of each row from the row's own seed, as the source draws them."""
+        names = self._variation_names
+        if not paths or names is None:
+            return {}
+        sampler = self._sampler()
+        out: dict[str, list] = {p: [] for p in sampler.order}
+        drawn: set = set()
+        rows = zip(self._held_rows(sampler), row_seed_list(seed, self.B), strict=True)
+        for instance, (held, row_seed) in enumerate(rows):
+            try:
+                drawn |= sampler.draw(row_seed, held, names)
+                sampler.check(held, drawn)
+            except _Refused as refusal:
+                raise self._refusal(instance, refusal) from None
+            for p in sampler.order:
+                out[p].append(held[p].reshape(-1))
+        return {p: np.stack(rows) for p, rows in out.items() if p in drawn}
+
+
 _EXECUTION_MODES = {"torch": "NATIVE_TORCH", "jax": "NATIVE_JAX", "numba": "NATIVE_NUMBA"}
 _NO_MASK = np.zeros(0, np.bool_)
 
@@ -268,64 +564,73 @@ def _seed_leaf(shape=(1,), low=0.0, high=1.0, dtype=np.float32):
     return gym_spaces.Box(low=low, high=high, shape=shape, dtype=dtype)
 
 
+def _rgb_leaf():
+    return gym_spaces.Box(low=0, high=255, shape=(3,), dtype=np.uint8)
+
+
 def _two_room_reset_tree():
+    """The distributions of the source TwoRoom variation space, with its key order and leaf types.
+
+    Seeded as the source seeds its space, each leaf draws the values that the source leaf draws.
+    """
     return gym_spaces.Dict(
         {
             "agent": gym_spaces.Dict(
                 {
-                    "color": _seed_leaf((3,), 0, 255, np.uint8),
-                    "radius": _seed_leaf(),
+                    "color": _rgb_leaf(),
+                    "radius": _seed_leaf((1,), 7.0, 14.0),
                     "position": _seed_leaf((2,), POS_LO, POS_HI),
-                    "speed": _seed_leaf(),
+                    "speed": _seed_leaf((1,), 1.75, 10.5),
                 }
             ),
-            "background": gym_spaces.Dict({"color": _seed_leaf((3,), 0, 255, np.uint8)}),
+            "background": gym_spaces.Dict({"color": _rgb_leaf()}),
             "door": gym_spaces.Dict(
                 {
-                    "color": _seed_leaf((3,), 0, 255, np.uint8),
-                    "number": gym_spaces.Discrete(3),
-                    "position": _seed_leaf((3,), 0, 223),
-                    "size": _seed_leaf((3,), 1, 21),
+                    "color": _rgb_leaf(),
+                    "number": gym_spaces.Discrete(3, start=1),
+                    "position": gym_spaces.MultiDiscrete([IMG] * MAX_DOOR),
+                    "size": gym_spaces.MultiDiscrete([21] * MAX_DOOR, start=[1] * MAX_DOOR),
                 }
             ),
             "rendering": gym_spaces.Dict({"render_target": gym_spaces.Discrete(2)}),
             "target": gym_spaces.Dict(
                 {
-                    "color": _seed_leaf((3,), 0, 255, np.uint8),
+                    "color": _rgb_leaf(),
                     "position": _seed_leaf((2,), POS_LO, POS_HI),
-                    "radius": _seed_leaf(),
+                    "radius": _seed_leaf((1,), 7.0, 14.0),
                 }
             ),
-            "task": gym_spaces.Dict({"min_steps": gym_spaces.Discrete(100)}),
+            "task": gym_spaces.Dict({"min_steps": gym_spaces.Discrete(100, start=15)}),
             "wall": gym_spaces.Dict(
                 {
                     "axis": gym_spaces.Discrete(2),
-                    "border_color": _seed_leaf((3,), 0, 255, np.uint8),
-                    "color": _seed_leaf((3,), 0, 255, np.uint8),
-                    "thickness": gym_spaces.Discrete(35),
+                    "border_color": _rgb_leaf(),
+                    "color": _rgb_leaf(),
+                    "thickness": gym_spaces.Discrete(35, start=7),
                 }
             ),
         }
     )
 
 
-def _piecewise_reset_tree():
+def _piecewise_reset_tree(grid_n: int = GRID_N):
+    """The distributions of the source Piecewise variation space with ``grid_n`` x ``grid_n`` zones."""
     zones = {}
-    for i in range(N_ZONES):
-        zones[f"bias_{i}"] = _seed_leaf((2,), -4, 4)
-        zones[f"color_{i}"] = _seed_leaf((3,), 0, 255, np.uint8)
+    for i in range(grid_n * grid_n):
+        zones[f"bias_{i}"] = _seed_leaf((2,), -4.0, 4.0)
+        zones[f"color_{i}"] = _rgb_leaf()
     return gym_spaces.Dict(
         {
             "agent": gym_spaces.Dict(
                 {
-                    "color": _seed_leaf((3,), 0, 255, np.uint8),
-                    "radius": _seed_leaf(),
+                    "color": _rgb_leaf(),
+                    "radius": _seed_leaf((1,), 7.0, 14.0),
                     "position": _seed_leaf((2,), POS_LO, POS_HI),
-                    "speed": _seed_leaf(),
+                    "speed": _seed_leaf((1,), 1.75, 10.5),
                 }
             ),
-            "background": gym_spaces.Dict({"color": _seed_leaf((3,), 0, 255, np.uint8)}),
-            "border": gym_spaces.Dict({"color": _seed_leaf((3,), 0, 255, np.uint8)}),
+            "background": gym_spaces.Dict({"color": _rgb_leaf()}),
+            "border": gym_spaces.Dict({"color": _rgb_leaf()}),
             "rendering": gym_spaces.Dict(
                 {
                     "render_bias_field": gym_spaces.Discrete(2),
@@ -335,42 +640,43 @@ def _piecewise_reset_tree():
             ),
             "target": gym_spaces.Dict(
                 {
-                    "color": _seed_leaf((3,), 0, 255, np.uint8),
+                    "color": _rgb_leaf(),
                     "position": _seed_leaf((2,), POS_LO, POS_HI),
-                    "radius": _seed_leaf(),
+                    "radius": _seed_leaf((1,), 7.0, 14.0),
                 }
             ),
-            "task": gym_spaces.Dict({"min_steps": gym_spaces.Discrete(100)}),
+            "task": gym_spaces.Dict({"min_steps": gym_spaces.Discrete(100, start=15)}),
             "zones": gym_spaces.Dict(zones),
         }
     )
 
 
-def _simple_maze_reset_tree():
+def _simple_maze_reset_tree(max_walls: int, min_walls: int, wall_min_size: float, wall_max_size: float):
+    """The distributions of the source SimplePointMaze variation space with its wall settings."""
     return gym_spaces.Dict(
         {
             "agent": gym_spaces.Dict(
                 {
-                    "color": _seed_leaf((3,), 0, 255, np.uint8),
-                    "position": _seed_leaf((2,), 0, 5),
-                    "radius": _seed_leaf(shape=()),
-                    "speed": _seed_leaf(shape=()),
+                    "color": _rgb_leaf(),
+                    "position": _seed_leaf((2,), 0.0, 5.0),
+                    "radius": _seed_leaf((), 0.05, 0.5),
+                    "speed": _seed_leaf((), 0.05, 2.0),
                 }
             ),
-            "background": gym_spaces.Dict({"color": _seed_leaf((3,), 0, 255, np.uint8)}),
+            "background": gym_spaces.Dict({"color": _rgb_leaf()}),
             "goal": gym_spaces.Dict(
                 {
-                    "color": _seed_leaf((3,), 0, 255, np.uint8),
-                    "position": _seed_leaf((2,), 0, 5),
-                    "radius": _seed_leaf(shape=()),
+                    "color": _rgb_leaf(),
+                    "position": _seed_leaf((2,), 0.0, 5.0),
+                    "radius": _seed_leaf((), 0.05, 0.5),
                 }
             ),
             "walls": gym_spaces.Dict(
                 {
-                    "color": _seed_leaf((3,), 0, 255, np.uint8),
-                    "number": gym_spaces.Discrete(MAX_WALLS - MIN_WALLS + 1),
-                    "positions": _seed_leaf((MAX_WALLS, 2), 0, 5),
-                    "shape": _seed_leaf((MAX_WALLS, 2), 0.5, 1.5),
+                    "color": _rgb_leaf(),
+                    "number": gym_spaces.Discrete(max_walls - min_walls + 1, start=min_walls),
+                    "positions": _seed_leaf((max_walls, 2), 0.0, 5.0),
+                    "shape": _seed_leaf((max_walls, 2), wall_min_size, wall_max_size),
                 }
             ),
         }
@@ -1095,7 +1401,7 @@ class _TorchNavBase(_GymReferencePort):
         return {
             "color": RGBBox(init_value=AGENT_C),
             "radius": Box(low=7.0, high=14.0, shape=(1,), init_value=[AGENT_R]),
-            "speed": Box(low=0.1, high=50.0, shape=(1,), init_value=[AGENT_SPEED]),
+            "speed": Box(low=1.75, high=10.5, shape=(1,), init_value=[AGENT_SPEED]),
         }
 
     def base_image(self, sty, n: int) -> torch.Tensor:
@@ -1461,17 +1767,30 @@ class _TwoRoomBase(_TorchNavBase):
         out[:, 0:2] = new
         return out
 
+    def _target_dots(self, s, sl, k):
+        """The dots of ``(k, 4)`` agent and target rows: the target, then the agent."""
+        return (
+            torch.cat([s[:, 2:4].reshape(k, 1, 2), s[:, 0:2].reshape(k, 1, 2)], dim=1),
+            torch.cat([sl("target.radius").reshape(k, 1), sl("agent.radius").reshape(k, 1)], dim=1),
+            torch.cat([sl("target.color").reshape(k, 1, 3), sl("agent.color").reshape(k, 1, 3)], dim=1),
+        )
+
+    def _blend_target_dots(self, img, s, sl, k) -> torch.Tensor:
+        """Blend the target before the agent, quantizing to uint8 between blends."""
+        img = self._blend_dot(img, s[:, 2:4], sl("target.radius"), sl("target.color"))
+        return self._blend_dot(img, s[:, 0:2], sl("agent.radius"), sl("agent.color"))
+
     @staticmethod
     def reference_sim_state(env) -> np.ndarray:
         return np.asarray(_u(env).agent_position.detach().cpu().numpy(), np.float64)
 
 
 @register
-class TwoRoom(_HiddenTargetSemantics, _TwoRoomBase):
-    """Two rooms separated by a wall with doors; the reward target is invisible.
+class TwoRoom(_SourceVariation, _HiddenTargetSemantics, _TwoRoomBase):
+    """Two rooms separated by a wall with doors; the reward target is invisible unless ``rendering.render_target``.
 
     Full state includes the target even though the renderer reads only agent
-    position. A compact render row cannot restore the task.
+    position. A compact render row cannot restore the task, and cannot draw the target.
     """
 
     name = "two-room"
@@ -1480,7 +1799,6 @@ class TwoRoom(_HiddenTargetSemantics, _TwoRoomBase):
     state_names = ("agent_x", "agent_y")
     reference_kwargs = {"render_target": False}
     reset_tree_factory = staticmethod(_two_room_reset_tree)
-    reset_value_paths = frozenset({"agent.speed"})
     dynamics_variation_leaves = frozenset(
         {
             "agent.speed",
@@ -1492,10 +1810,21 @@ class TwoRoom(_HiddenTargetSemantics, _TwoRoomBase):
             "door.size",
         }
     )
+    # The source declares these and reads neither.
+    undrawn_variation_leaves = frozenset({"wall.border_color", "task.min_steps"})
 
     simulation_backends = ("torch", "jax", "numba")
     _numba_doors = True
     _numba_on_host = True
+
+    _layered = False
+    #: Hidden target positions of the rows that a render call draws; None draws the live targets.
+    _frame_targets = None
+    #: Whether the current render call can draw the target, known without reading the device.
+    _target_call = False
+    _with_target = False
+    #: The rows that goal_render_state returned last.
+    _goal_rows = None
 
     def __init__(self, *args, simulation_backend="auto", **kwargs):
         """Select the physics implementation.
@@ -1516,7 +1845,74 @@ class TwoRoom(_HiddenTargetSemantics, _TwoRoomBase):
         return "jax" if self.device.type == "cpu" else "torch"
 
     def make_variation_space(self) -> Dict:
-        return Dict({"agent": Dict(self._agent_space()), **self._structure_space()})
+        structure = self._structure_space()
+        structure["wall"] = Dict({**dict(structure["wall"].items()), "border_color": RGBBox(init_value=WALL_C)})
+        return Dict(
+            {
+                "agent": Dict(self._agent_space()),
+                "target": Dict(
+                    {
+                        "color": RGBBox(init_value=TARGET_C),
+                        "radius": Box(low=7.0, high=14.0, shape=(1,), init_value=[TARGET_R]),
+                    }
+                ),
+                **structure,
+                "rendering": Dict({"render_target": Discrete(2, init_value=0)}),
+                "task": Dict({"min_steps": Discrete(100, start=15, init_value=25)}),
+            }
+        )
+
+    _rule_reads = {"door.size": ("door.size", "door.number", "agent.radius")}
+    _rule_text = {"door.size": "one of the first door.number doors needs door.size >= 1.1 * agent.radius"}
+
+    def _source_order(self) -> tuple[str, ...]:
+        return _TWO_ROOM_ORDER
+
+    def _source_rule(self, path, value, held) -> bool:
+        """The door rule of the source: a door that ``door.number`` opens fits the agent."""
+        return _door_fits(value, held["door.number"], held["agent.radius"])
+
+    def draw_reset_values(self, seed=None, options=None):
+        """As ``Env.draw_reset_values``; it also refuses the configurations that the source reset refuses.
+
+        When the options sample a leaf of a rule and leave a leaf that the rule reads at its value, the result can
+        break the rule: no door that ``door.number`` opens has ``door.size >= 1.1 * agent.radius``, or the agent
+        starts in the band of the wall. The source raises then, and so does this reset, with the variation as it was.
+        """
+        kept, kept_default = self._style, self._variation_is_default
+        values = super().draw_reset_values(seed, options)
+        sampled = set(self._reset_request(options)[0])
+        problem = None
+        if sampled & _DOOR_FIT_PATHS:
+            leaf = lambda p: self._style[p].detach().cpu().numpy().reshape(self.B, -1)  # noqa: E731
+            number, size, radius = leaf("door.number"), leaf("door.size"), leaf("agent.radius")
+            bad = [i for i in range(self.B) if not _door_fits(size[i], number[i, 0], radius[i, 0])]
+            if bad:
+                problem = (
+                    f"no door fits the agent in environments {bad}: one of the first door.number doors needs "
+                    "door.size >= 1.1 * agent.radius. Sample door.size with door.number and agent.radius"
+                )
+        if problem is None and sampled & set(_WALL_RESET_PATHS) and "state" not in (options or {}):
+            walls = {p: self._style[p].detach().cpu().numpy().reshape(-1) for p in _WALL_RESET_PATHS}
+            half = walls["wall.thickness"].astype(np.int64) // 2
+            lo = WALL_CENTER - half - walls["agent.radius"].astype(np.float64)
+            hi = WALL_CENTER + half + walls["agent.radius"].astype(np.float64)
+            positions = np.asarray(values["agent.position"], np.float64)
+            across = np.where(walls["wall.axis"] > 0.5, positions[:, 0], positions[:, 1])
+            bad = np.flatnonzero((lo <= across) & (across <= hi)).tolist()
+            if bad:
+                problem = (
+                    f"the agent starts in the wall in environments {bad}. Sample agent.position with wall.axis, "
+                    "wall.thickness and agent.radius, or pass options['state']"
+                )
+        if problem is not None:
+            self._put_back_variation(kept, kept_default)
+            raise ValueError(f"{type(self).__name__}.reset: {problem}")
+        return values
+
+    def _configure_variation(self, exact=None) -> None:
+        super()._configure_variation(exact)
+        self._layered = bool((self._style["rendering.render_target"] > 0.5).any())
 
     def _advance_rows(self, rows, action, sty):
         if self.simulation_backend == "jax":
@@ -1541,6 +1937,100 @@ class TwoRoom(_HiddenTargetSemantics, _TwoRoomBase):
         return torch.cat((agent, target, doors.flatten(1)), dim=1)
 
     _numba_observation = _observation
+
+    def _render_state_input(self, state, **kwargs) -> torch.Tensor:
+        """Render a full State; with ``rendering.render_target`` on, the hidden target is drawn from it."""
+        variation, style = kwargs.get("variation"), kwargs.get("style")
+        if style is None and (variation is None or (isinstance(variation, dict) and _FLAG not in variation)):
+            if not self._layered:
+                return super()._render_state_input(state, **kwargs)
+        state = self.get_state() if state is None else state
+        groups = self._groups(state)
+        self._check_drawn(state, groups)
+        if groups is None:
+            targets = state.get(("target", "position"), None)
+        else:
+            (targets,) = self._fields(state, ("target/position",), groups)
+        if targets is not None and not bool(torch.isfinite(targets).all()):
+            raise ValueError("State field target.position contains non-finite values")
+        self._frame_targets = targets
+        try:
+            return self._render_checked(self._rows(state, groups), **kwargs)
+        finally:
+            self._frame_targets = None
+
+    def _render_frame_rows(self, rows: torch.Tensor) -> torch.Tensor:
+        if not self._layered:
+            return super()._render_frame_rows(rows)
+        b, f = rows.shape[:2]
+        self._frame_targets = self._target_position[:b].repeat_interleave(f, 0)
+        try:
+            return super()._render_frame_rows(rows)
+        finally:
+            self._frame_targets = None
+
+    @torch.no_grad()
+    def _render(self, states=None, size=None, supersample=None, variation=None, style=None, out=None):
+        # Rows drawn with the installed variation can skip the target without reading the device.
+        installed = variation is None and (style is None or self._frame_targets is None and not self._layered)
+        self._target_call = self._layered or self._frame_targets is not None or not installed
+        try:
+            return super()._render(states, size, supersample, variation, style, out)
+        finally:
+            self._target_call = False
+
+    def _renders_on_host(self, rows: int) -> bool:
+        return not (self._target_call or self._layered) and super()._renders_on_host(rows)
+
+    def goal_render_state(self, state):
+        """Return ``(N, state_dim)`` compact rows with the agent at the target, as the source draws its target image.
+
+        ``render`` draws them with the current variation; with ``rendering.render_target`` on, it also draws the
+        target under the agent. ``set_state`` refuses them.
+        """
+        rows = super().goal_render_state(state)
+        self._goal_rows = rows.detach().clone()
+        return rows
+
+    def _render_chunk(self, s, sty, lo: int, hi: int, out=None) -> torch.Tensor:
+        if not self._target_call:
+            return super()._render_chunk(s, sty, lo, hi, out=out)
+        k = hi - lo
+        on = (sty[_FLAG][lo:hi] > 0.5).reshape(k)
+        count = int(on.sum())
+        if count == 0:
+            return super()._render_chunk(s, sty, lo, hi, out=out)
+        targets = self._frame_targets
+        if targets is None:
+            goal = self._goal_rows
+            if int(s.shape[0]) == self._live_rows and s.data_ptr() == self._get_render_state().data_ptr():
+                targets = self._target_position[: self._live_rows]
+            elif goal is not None and goal.shape == s.shape and torch.equal(goal.to(s.device), s):
+                # Rows from goal_render_state hold the agent on the target.
+                targets = s[:, 0:2]
+            else:
+                raise ValueError(
+                    "TwoRoom draws rendering.render_target from the hidden target position, which compact rows "
+                    "do not carry; render a full State, or rows from goal_render_state, instead"
+                )
+        rows = torch.cat([s[:, 0:2], torch.as_tensor(targets, dtype=torch.float32).to(s.device).reshape(-1, 2)], 1)
+        self._with_target = True
+        try:
+            drawn = super()._render_chunk(rows, sty, lo, hi, out=out if count == k else None)
+        finally:
+            self._with_target = False
+        if count == k:
+            return drawn
+        plain = super()._render_chunk(s, sty, lo, hi, out=out)
+        return torch.where(on.to(drawn.device).view(k, 1, 1, 1), drawn, plain)
+
+    def _dots(self, s, sl, k):
+        return self._target_dots(s, sl, k) if self._with_target else super()._dots(s, sl, k)
+
+    def blend_dots(self, img, s, sl, k) -> torch.Tensor:
+        if self._with_target:
+            return self._blend_target_dots(img, s, sl, k)
+        return super().blend_dots(img, s, sl, k)
 
     def sample_states(self, batch: int, rng: np.random.Generator | None = None) -> np.ndarray:
         """Sample agent positions in [14, 209]^2, rejecting positions inside the central wall."""
@@ -1582,10 +2072,11 @@ class TwoRoomTarget(_TwoRoomBase):
         ResetLeaf("target.position", (164.0, 112.0)),
     )
     reset_tree_factory = staticmethod(_two_room_reset_tree)
+    row_seeds = True
     goal_render_state = _HiddenTargetSemantics.goal_render_state
 
     def _reset(self, seed=None, options=None):
-        self._reseed(seed)
+        self._reseed(None if per_row(seed) else seed)
         values = self.draw_reset_values(seed, dict(options or {}))
         agent, target = np.stack(list(values["agent.position"])), np.stack(list(values["target.position"]))
         self._set_render_state(np.concatenate([agent, target], axis=1))
@@ -1610,16 +2101,10 @@ class TwoRoomTarget(_TwoRoomBase):
         return super()._step(action, active=active)
 
     def _dots(self, s, sl, k):
-        return (
-            torch.cat([s[:, 2:4].reshape(k, 1, 2), s[:, 0:2].reshape(k, 1, 2)], dim=1),
-            torch.cat([sl("target.radius").reshape(k, 1), sl("agent.radius").reshape(k, 1)], dim=1),
-            torch.cat([sl("target.color").reshape(k, 1, 3), sl("agent.color").reshape(k, 1, 3)], dim=1),
-        )
+        return self._target_dots(s, sl, k)
 
     def blend_dots(self, img, s, sl, k) -> torch.Tensor:
-        """Blend the target before the agent, quantizing to uint8 between blends."""
-        img = self._blend_dot(img, s[:, 2:4], sl("target.radius"), sl("target.color"))
-        return super().blend_dots(img, s, sl, k)
+        return self._blend_target_dots(img, s, sl, k)
 
     def sample_states(self, batch: int, rng: np.random.Generator | None = None) -> np.ndarray:
         rng = rng or self.rng
@@ -1642,64 +2127,113 @@ class TwoRoomTarget(_TwoRoomBase):
 
 
 class _PiecewiseBase(_TorchNavBase):
+    """The open room of the Piecewise classes, with ``grid_n`` x ``grid_n`` motion-bias zones."""
+
     reference_id = None
     _numba_kind = 1
-    _numba_paths = ("agent.speed", "agent.radius", *(f"zones.bias_{i}" for i in range(N_ZONES)))
+    _numba_paths: tuple[str, ...] = ("agent.speed", "agent.radius", *(f"zones.bias_{i}" for i in range(N_ZONES)))
     state_dim = 2
     state_names = ("agent_x", "agent_y")
     state_layout = ((("agent", "position"), 2, 0),)
     STATE = AGENT_STATE
     STATE_FIELD_BOUNDS = {"agent/position": (POS_LO, POS_HI, ("agent_x", "agent_y"))}
-    dynamics_variation_leaves = frozenset(
-        {"agent.speed", "agent.radius", *(f"zones.bias_{i}" for i in range(N_ZONES))}
-    )
+    dynamics_variation_leaves = frozenset(_numba_paths)
+    #: Zones along each side of the arena. The ``grid_n`` argument sets it for one environment.
+    grid_n = GRID_N
+    reset_tree_factory = staticmethod(_piecewise_reset_tree)
 
     #: Discrete rendering flags that need the layered compositing path when any environment sets them.
     layer_flags: tuple[str, ...] = ("rendering.render_bias_field",)
+    #: The rendering flag that draws the zone tint, or None when the class draws no tint or always draws it.
+    tint_flag: str | None = None
     _layered = False
+    _tinted = False
+    #: Whether the current render call can draw the zone tint, known without reading the device.
+    _tint_call = False
     _FIELD_CACHE = _RES.BoundedCache(16, name="navigation.bias_field")
 
+    def __init__(self, *args, grid_n: int = GRID_N, **kwargs):
+        """Split the arena into ``grid_n`` x ``grid_n`` zones, as the source's ``grid_n`` argument does.
+
+        Each zone has the ``zones.bias_<i>`` and ``zones.color_<i>`` leaves, ``i = row * grid_n + column``.
+        """
+        if isinstance(grid_n, bool) or not isinstance(grid_n, (int, np.integer)) or grid_n < 1:
+            raise ValueError(f"grid_n must be a positive int, got {grid_n!r}")
+        self.grid_n = int(grid_n)
+        biases = tuple(f"zones.bias_{i}" for i in range(self.grid_n**2))
+        self._numba_paths = ("agent.speed", "agent.radius", *biases)
+        self.dynamics_variation_leaves = frozenset(self._numba_paths)
+        self.reset_tree_factory = functools.partial(_piecewise_reset_tree, self.grid_n)
+        self.render_worker_kwargs = {"grid_n": self.grid_n}
+        super().__init__(*args, **kwargs)
+        self._zones = _zone_map(self.device, self.grid_n)
+
     def _common_space(self) -> dict:
+        flags = self.layer_flags + (() if self.tint_flag is None else (self.tint_flag,))
         return {
             "agent": Dict(self._agent_space()),
             "background": Dict({"color": RGBBox(init_value=BG_C)}),
             "border": Dict({"color": RGBBox(init_value=BORDER_C)}),
-            "rendering": Dict({flag.split(".")[1]: Discrete(2, init_value=0) for flag in self.layer_flags}),
+            "rendering": Dict({flag.split(".")[1]: Discrete(2, init_value=0) for flag in flags}),
+        }
+
+    def _zone_space(self) -> dict:
+        """The bias and the tint of each zone, with the source's bounds and defaults."""
+        zones = self.grid_n**2
+        biases, colors = _zone_biases(zones), _zone_colors(zones)
+        return {
+            **{f"bias_{i}": Box(low=-4.0, high=4.0, shape=(2,), init_value=list(biases[i])) for i in range(zones)},
+            **{f"color_{i}": RGBBox(init_value=colors[i]) for i in range(zones)},
         }
 
     def _configure_variation(self, exact=None) -> None:
         super()._configure_variation(exact)
         self._layered = any(bool((self._style[flag] > 0.5).any()) for flag in self.layer_flags)
+        self._tinted = self.tint_flag is not None and bool((self._style[self.tint_flag] > 0.5).any())
 
     def _render_chunk(self, s, sty, lo: int, hi: int, out=None) -> torch.Tensor:
         # The installed variation's flags are cached on the host, so the default path never synchronizes.
         if sty is self._style:
-            layered = self._layered
+            layered, tinted = self._layered, self._tinted
         else:
             layered = any(bool((sty[flag][lo:hi] > 0.5).any()) for flag in self.layer_flags)
-        if not layered:
-            return super()._render_chunk(s, sty, lo, hi, out=out)
-        k = hi - lo
-        sl = lambda p: sty[p][lo:hi]
-        img = self._base_image(sty, lo, hi).expand(k, IMG, IMG, 3)
-        img = self._target_layer(img, s, sl, lo, hi)
-        on = (sl("rendering.render_bias_field") > 0.5).view(k, 1, 1, 1)
-        img = torch.where(on, self._bias_layer(img, sl, k), img)
-        return self._blend_dot(img, s[lo:hi, 0:2], sl("agent.radius"), sl("agent.color"))
+            tinted = self.tint_flag is not None and bool((sty[self.tint_flag][lo:hi] > 0.5).any())
+        self._tint_call = tinted
+        try:
+            if not layered:
+                return super()._render_chunk(s, sty, lo, hi, out=out)
+            k = hi - lo
+            sl = lambda p: sty[p][lo:hi]
+            img = self._base_image(sty, lo, hi).expand(k, IMG, IMG, 3)
+            img = self._target_layer(img, s, sl, lo, hi)
+            on = (sl("rendering.render_bias_field") > 0.5).view(k, 1, 1, 1)
+            img = torch.where(on, self._bias_layer(img, sl, k), img)
+            return self._blend_dot(img, s[lo:hi, 0:2], sl("agent.radius"), sl("agent.color"))
+        finally:
+            self._tint_call = False
+
+    def _tint(self, img, sl, k, on=None) -> torch.Tensor:
+        """Paint each zone with its ``zones.color_<i>``; ``on`` selects the rows to paint."""
+        for i in range(self.grid_n**2):
+            mask = self._zones == i
+            if on is not None:
+                mask = mask.unsqueeze(0) & on.reshape(k, 1, 1)
+            img = self._paint(img, mask, sl(f"zones.color_{i}"))
+        return img
 
     def _target_layer(self, img, s, sl, lo, hi):
         return img
 
     def _bias_layer(self, img, sl, k) -> torch.Tensor:
         """Composite each environment's bias arrows over ``img`` in float32, truncating to uint8."""
-        biases = torch.stack([sl(f"zones.bias_{i}").reshape(k, 2) for i in range(N_ZONES)], dim=1)
+        biases = torch.stack([sl(f"zones.bias_{i}").reshape(k, 2) for i in range(self.grid_n**2)], dim=1)
         host = biases.detach().cpu().numpy().astype(np.float32)
         layers = []
         for instance in range(k):
-            key = (str(self.device), host[instance].tobytes())
+            key = (str(self.device), self.grid_n, host[instance].tobytes())
             hit = _PiecewiseBase._FIELD_CACHE.get(key)
             if hit is None:
-                rgba = torch.as_tensor(_bias_field_rgba(host[instance]))
+                rgba = torch.as_tensor(_bias_field_rgba(host[instance], self.grid_n))
                 alpha = rgba[..., 3:].to(torch.float32) / 255.0
                 hit = _PiecewiseBase._FIELD_CACHE.put(
                     key, (alpha.to(self.device), rgba[..., :3].to(torch.float32).to(self.device))
@@ -1709,10 +2243,8 @@ class _PiecewiseBase(_TorchNavBase):
         overlay = torch.stack([o for _, o in layers])
         return (img.to(torch.float32) * (1.0 - alpha) + overlay * alpha).to(torch.uint8)
 
-    def _zone_bias_space(self) -> dict:
-        return {
-            f"bias_{i}": Box(low=-10.0, high=10.0, shape=(2,), init_value=list(ZONE_BIAS[i])) for i in range(N_ZONES)
-        }
+    def _source_order(self) -> tuple[str, ...]:
+        return _piecewise_order(self.grid_n**2)
 
     def sample_states(self, batch: int, rng: np.random.Generator | None = None) -> np.ndarray:
         """Sample agent positions uniformly from [14, 209]^2."""
@@ -1725,14 +2257,15 @@ class _PiecewiseBase(_TorchNavBase):
         r = sty["agent.radius"].reshape(-1)
         pos = rows[:, 0:2]
         play = float(IMG - 2 * BORDER)
+        grid = self.grid_n
         # Compute zone indices in float64 like the source Python floats; rounding can select another zone.
         offset = pos.double() - float(BORDER)
         # Keep a tensor denominator: CUDA scalar division may use a rounded reciprocal at zone boundaries.
         denominator = torch.full_like(offset, play)
-        idx = (offset / denominator * GRID_N).trunc().long().clamp(0, GRID_N - 1)
-        zone = idx[:, 1] * GRID_N + idx[:, 0]
+        idx = (offset / denominator * grid).trunc().long().clamp(0, grid - 1)
+        zone = idx[:, 1] * grid + idx[:, 0]
         n = int(pos.shape[0])
-        biases = torch.stack([sty[f"zones.bias_{i}"].reshape(n, 2) for i in range(N_ZONES)], dim=1)
+        biases = torch.stack([sty[f"zones.bias_{i}"].reshape(n, 2) for i in range(grid * grid)], dim=1)
         bias = biases[torch.arange(n, device=pos.device), zone]
         nxt = pos + a * sty["agent.speed"].reshape(n, 1) + bias
         out = rows.clone()
@@ -1745,38 +2278,44 @@ class _PiecewiseBase(_TorchNavBase):
 
 
 @register
-class Piecewise(_HiddenTargetSemantics, _PiecewiseBase):
-    """Open room with four invisible motion-bias zones and an invisible reward target."""
+class Piecewise(_SourceVariation, _HiddenTargetSemantics, _PiecewiseBase):
+    """Open room with motion-bias zones and a reward target; the zones and the target are invisible by default.
+
+    The ``rendering.render_zones``, ``rendering.render_target`` and ``rendering.render_bias_field`` leaves draw the
+    zone tint, the target and the bias arrows, as the source draws them.
+    """
 
     name = "piecewise"
-    # Zone tint is a variation leaf, not a PiecewiseEnv constructor argument.
     reference_kwargs: dict = {}
-    reset_tree_factory = staticmethod(_piecewise_reset_tree)
-    reset_value_paths = frozenset(
-        {
-            "agent.speed",
-            "target.color",
-            "target.radius",
-            "rendering.render_target",
-            "rendering.render_bias_field",
-            *(f"zones.bias_{i}" for i in range(N_ZONES)),
-        }
-    )
-
     layer_flags = ("rendering.render_target", "rendering.render_bias_field")
+    tint_flag = "rendering.render_zones"
+    # The source declares it and reads it nowhere.
+    undrawn_variation_leaves = frozenset({"task.min_steps"})
+    #: The rows that goal_render_state returned last.
+    _goal_rows = None
 
     def make_variation_space(self) -> Dict:
         target = {
             "color": RGBBox(init_value=TARGET_C),
             "radius": Box(low=7.0, high=14.0, shape=(1,), init_value=[TARGET_R]),
         }
-        return Dict({**self._common_space(), "target": Dict(target), "zones": Dict(self._zone_bias_space())})
+        return Dict(
+            {
+                **self._common_space(),
+                "target": Dict(target),
+                "task": Dict({"min_steps": Discrete(100, start=15, init_value=25)}),
+                "zones": Dict(self._zone_space()),
+            }
+        )
 
     def _step(self, action, *, active=None) -> TensorDict:
         return super()._step(action, active=active)
 
     def base_image(self, sl, k) -> torch.Tensor:
-        return self._paint(self._fill(k, sl("background.color")), self._border, sl("border.color"))
+        img = self._fill(k, sl("background.color"))
+        if self._tint_call:
+            img = self._tint(img, sl, k, sl("rendering.render_zones") > 0.5)
+        return self._paint(img, self._border, sl("border.color"))
 
     _frame_targets = None
 
@@ -1797,52 +2336,59 @@ class Piecewise(_HiddenTargetSemantics, _PiecewiseBase):
     def _drawn_fields(self):
         return (*super()._drawn_fields(), (("target", "position"), 2))
 
+    def goal_render_state(self, state):
+        """Return ``(N, state_dim)`` compact rows with the agent at the target, as the source draws its target image.
+
+        ``render`` draws them with the current variation; with ``rendering.render_target`` on, it also draws the
+        target under the agent. ``set_state`` refuses them.
+        """
+        rows = super().goal_render_state(state)
+        self._goal_rows = rows.detach().clone()
+        return rows
+
     def _target_layer(self, img, s, sl, lo, hi):
         targets = self._frame_targets
         if targets is None:
-            if int(s.shape[0]) != self._live_rows or s.data_ptr() != self._get_render_state().data_ptr():
+            goal = self._goal_rows
+            if int(s.shape[0]) == self._live_rows and s.data_ptr() == self._get_render_state().data_ptr():
+                targets = self._target_position[: self._live_rows]
+            elif goal is not None and goal.shape == s.shape and torch.equal(goal.to(s.device), s):
+                # Rows from goal_render_state hold the agent on the target.
+                targets = s[:, 0:2]
+            else:
                 raise ValueError(
                     "Piecewise draws rendering.render_target from the hidden target position, which "
-                    "compact rows do not carry; render a full State instead"
+                    "compact rows do not carry; render a full State, or rows from goal_render_state, instead"
                 )
-            targets = self._target_position[: self._live_rows]
         pos = torch.as_tensor(targets, device=self.device, dtype=torch.float32).reshape(-1, 2)[lo:hi]
         on = (sl("rendering.render_target") > 0.5).view(-1, 1, 1, 1)
         return torch.where(on, self._blend_dot(img, pos, sl("target.radius"), sl("target.color")), img)
 
 
 @register
-class PiecewiseZones(_PiecewiseBase):
+class PiecewiseZones(_SourceVariation, _PiecewiseBase):
     """Piecewise renderer with a distinct tint for each motion-bias zone."""
 
     name = "piecewise-zones"
     # Seeded resets draw the agent from the same tree as Piecewise, so they start where
     # stable-worldmodel's Piecewise does.
     reset_leaves = (ResetLeaf("agent.position", (60.0, 112.0)),)
-    reset_tree_factory = staticmethod(_piecewise_reset_tree)
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self._zones = _zone_map(self.device)
 
     def _reset(self, seed=None, options=None):
-        self._reseed(seed)
+        self._reseed(None if per_row(seed) else seed)
         values = self.draw_reset_values(seed, dict(options or {}))
         self._set_render_state(np.stack(list(values["agent.position"])))
         self._live_rows = self.B
         return self.get_state()
 
     def make_variation_space(self) -> Dict:
-        z = {**self._zone_bias_space(), **{f"color_{i}": RGBBox(init_value=ZONE_C[i]) for i in range(N_ZONES)}}
-        return Dict({**self._common_space(), "zones": Dict(z)})
+        return Dict({**self._common_space(), "zones": Dict(self._zone_space())})
 
     def _step(self, action, *, active=None) -> TensorDict:
         return super()._step(action, active=active)
 
     def base_image(self, sl, k) -> torch.Tensor:
-        img = self._fill(k, sl("background.color"))
-        for i in range(N_ZONES):
-            img = self._paint(img, self._zones == i, sl(f"zones.color_{i}"))
+        img = self._tint(self._fill(k, sl("background.color")), sl, k)
         return self._paint(img, self._border, sl("border.color"))
 
 
@@ -1870,15 +2416,18 @@ PX = WORLD / SIZE
 SPINE_AA = 14.0 / 255.0
 
 
-def _default_walls() -> tuple[np.ndarray, np.ndarray]:
+def _default_walls(
+    max_walls: int = MAX_WALLS, wall_min_size: float = 0.5, wall_max_size: float = 1.5
+) -> tuple[np.ndarray, np.ndarray]:
     """Generate the source default wall sizes and positions.
 
     Draw sizes before positions from the same seeded RNG; swapping the draws
-    changes the maze.
+    changes the maze. The source passes the size bounds as float32 arrays.
     """
     rng = np.random.default_rng(234232)
-    shape = rng.uniform(low=0.5, high=1.5, size=(MAX_WALLS, 2)).astype(np.float32)
-    pos = rng.uniform(low=1.0, high=3.5, size=(MAX_WALLS, 2)).astype(np.float32)
+    low, high = np.float32(wall_min_size), np.float32(wall_max_size)
+    shape = rng.uniform(low=low, high=high, size=(max_walls, 2)).astype(np.float32)
+    pos = rng.uniform(low=1.0, high=3.5, size=(max_walls, 2)).astype(np.float32)
     return shape, pos
 
 
@@ -1893,12 +2442,47 @@ _GOAL_IMAGE_PATHS = (
     "goal.color",
     "agent.radius",
     "agent.color",
+    "rendering.show_goal",
 )
 
 
+def _maze_touches(position, radius, number, shapes, positions) -> bool:
+    """The source's wall test in its float32 arithmetic: the disc touches one of the first ``number`` walls."""
+    x, y = position[0], position[1]
+    for (x1, y1), (w, h) in zip(positions[:number], shapes[:number], strict=True):
+        x2, y2 = x1 + w, y1 + h
+        left, right = (x1, x2) if x1 <= x2 else (x2, x1)
+        top, bottom = (y1, y2) if y1 <= y2 else (y2, y1)
+        if radius <= 0:
+            if left <= x <= right and top <= y <= bottom:
+                return True
+            continue
+        cx, cy = np.clip(x, left, right), np.clip(y, top, bottom)
+        if (cx - x) ** 2 + (cy - y) ** 2 <= radius**2:
+            return True
+    return False
+
+
+def _maze_walls_fit(positions, held) -> bool:
+    """The source's wall rule: the first ``walls.number`` walls lie in the arena and touch neither disc."""
+    number, shapes = int(held["walls.number"]), held["walls.shape"]
+    pos, size = positions[:number], shapes[:number]
+    x, y, w, h = pos[:, 0], pos[:, 1], size[:, 0], size[:, 1]
+    inside = (
+        np.all((x >= 0) & (x <= WORLD))
+        and np.all((y >= 0) & (y <= WORLD))
+        and np.all(x + w <= WORLD)
+        and np.all(y + h <= WORLD)
+    )
+    return bool(inside) and not any(
+        _maze_touches(held[f"{entity}.position"], held[f"{entity}.radius"], number, shapes, positions)
+        for entity in ("agent", "goal")
+    )
+
+
 @register
-class SimplePointMaze(_GymReferencePort):
-    """Point navigation in a 5×5 arena with rectangular walls and a visible reward goal."""
+class SimplePointMaze(_SourceVariation, _GymReferencePort):
+    """Point navigation in a 5×5 arena with rectangular walls and a reward goal that ``rendering.show_goal`` draws."""
 
     name = "simple-point-maze"
     execution_mode = "NATIVE_TORCH"
@@ -1928,12 +2512,35 @@ class SimplePointMaze(_GymReferencePort):
         "task/state_is_float64": (0, 1, ()),
     }
 
-    reset_tree_factory = staticmethod(_simple_maze_reset_tree)
+    #: The source's wall settings; the constructor arguments of the same names set them for one environment.
+    max_walls = MAX_WALLS
+    min_walls = MIN_WALLS
+    wall_min_size = 0.5
+    wall_max_size = 1.5
+    reset_tree_factory = staticmethod(functools.partial(_simple_maze_reset_tree, MAX_WALLS, MIN_WALLS, 0.5, 1.5))
     reset_leaves = (
         ResetLeaf("agent.position", (0.5, 0.5)),
         ResetLeaf("goal.position", MAZE_GOAL_POS, sampled=False),
     )
-    reset_value_paths = frozenset({"agent.speed", "goal.radius"})
+    _draws_reset_leaves = True
+    _rule_reads = {
+        "agent.position": ("agent.position", "agent.radius", "walls.number", "walls.shape", "walls.positions"),
+        "goal.position": ("goal.position", "goal.radius", "walls.number", "walls.shape", "walls.positions"),
+        "walls.positions": (
+            "walls.positions",
+            "walls.number",
+            "walls.shape",
+            "agent.position",
+            "agent.radius",
+            "goal.position",
+            "goal.radius",
+        ),
+    }
+    _rule_text = {
+        "agent.position": "the agent disc must not touch a wall",
+        "goal.position": "the goal disc must not touch a wall",
+        "walls.positions": "each wall must lie in the arena and touch neither the agent disc nor the goal disc",
+    }
     color_exactness_applicability = {
         "leaves": ("goal.color",),
         "mechanism": "the source draws the goal as a matplotlib Circle with alpha=0.5, which Agg "
@@ -1956,13 +2563,15 @@ class SimplePointMaze(_GymReferencePort):
     )
 
     def make_variation_space(self) -> Dict:
+        shape, positions = _default_walls(self.max_walls, self.wall_min_size, self.wall_max_size)
+        walls = (self.max_walls, 2)
         return Dict(
             {
                 "agent": Dict(
                     {
                         "color": RGBBox(init_value=MAZE_AGENT_C),
                         "radius": Box(low=0.05, high=0.5, shape=(1,), init_value=[MAZE_AGENT_R]),
-                        "speed": Box(low=0.05, high=8.0, shape=(1,), init_value=[MAZE_AGENT_SPEED]),
+                        "speed": Box(low=0.05, high=2.0, shape=(1,), init_value=[MAZE_AGENT_SPEED]),
                     }
                 ),
                 "goal": Dict(
@@ -1973,18 +2582,63 @@ class SimplePointMaze(_GymReferencePort):
                 ),
                 "walls": Dict(
                     {
-                        "number": Discrete(MAX_WALLS - MIN_WALLS + 1, start=MIN_WALLS, init_value=N_WALLS),
+                        "number": Discrete(
+                            self.max_walls - self.min_walls + 1, start=self.min_walls, init_value=N_WALLS
+                        ),
                         "color": RGBBox(init_value=MAZE_WALL_C),
-                        "shape": Box(low=0.5, high=1.5, shape=(MAX_WALLS, 2), init_value=DEFAULT_WALL_SHAPE),
-                        "positions": Box(low=0.0, high=WORLD, shape=(MAX_WALLS, 2), init_value=DEFAULT_WALL_POS),
+                        "shape": Box(low=self.wall_min_size, high=self.wall_max_size, shape=walls, init_value=shape),
+                        "positions": Box(low=0.0, high=WORLD, shape=walls, init_value=positions),
                     }
                 ),
                 "background": Dict({"color": RGBBox(init_value=MAZE_BG_C)}),
+                "rendering": Dict({"show_goal": Discrete(2, init_value=1)}),
             }
         )
 
-    def __init__(self, *args, **kwargs):
+    def __init__(
+        self,
+        *args,
+        max_walls: int = MAX_WALLS,
+        min_walls: int = MIN_WALLS,
+        wall_min_size: float = 0.5,
+        wall_max_size: float = 1.5,
+        **kwargs,
+    ):
+        """Build the walls as the source's constructor arguments of the same names build them.
+
+        Args:
+            *args: Forwarded to ``Env``, such as ``num_envs``.
+            max_walls: The number of wall slots: ``walls.shape`` and ``walls.positions`` hold ``(max_walls, 2)``
+                values, and ``walls.number`` is at most ``max_walls``.
+            min_walls: The smallest ``walls.number``.
+            wall_min_size: The lower bound of the width and the height of a wall, ``walls.shape``.
+            wall_max_size: The upper bound of the width and the height of a wall.
+            **kwargs: Forwarded to ``Env``, such as ``device``.
+
+        Raises:
+            ValueError: If the default variation does not fit these settings: ``walls.number`` 5 must be in
+                ``[min_walls, max_walls]``, and the default walls must keep the wall rule. The source raises
+                ``AssertionError`` then.
+        """
+        if not min_walls <= N_WALLS <= max_walls:
+            raise ValueError(
+                f"SimplePointMaze: the default walls.number, {N_WALLS}, must be in [min_walls, max_walls]; got "
+                f"[{min_walls}, {max_walls}]"
+            )
+        if not wall_min_size <= wall_max_size:
+            raise ValueError(
+                f"SimplePointMaze: wall_min_size {wall_min_size} is larger than wall_max_size {wall_max_size}"
+            )
+        self.max_walls, self.min_walls = int(max_walls), int(min_walls)
+        self.wall_min_size, self.wall_max_size = float(wall_min_size), float(wall_max_size)
+        settings = (self.max_walls, self.min_walls, self.wall_min_size, self.wall_max_size)
+        self.reset_tree_factory = functools.partial(_simple_maze_reset_tree, *settings)
+        self.render_worker_kwargs = dict(zip(("max_walls", "min_walls", "wall_min_size", "wall_max_size"), settings))
         super().__init__(*args, **kwargs)
+        held = self._held_rows(self._sampler())[0]
+        for path, text in self._rule_text.items():
+            if not self._source_rule(path, held[path], held):
+                raise ValueError(f"SimplePointMaze: the default variation breaks the rule of {path}: {text}")
         self._cached_goal_agent_position = torch.full((self.B, 2), 0.5, device=self.device, dtype=torch.float32)
         self._agent_position = torch.full((self.B, 2), 0.5, device=self.device, dtype=torch.float64)
         self._state_is_float64 = torch.zeros(self.B, 1, device=self.device, dtype=torch.bool)
@@ -1992,7 +2646,18 @@ class SimplePointMaze(_GymReferencePort):
         self._wide = False
         self._cached_goal_image = torch.zeros(self.B, SIZE, SIZE, 3, device=self.device, dtype=torch.uint8)
         self._goal_painter = GoalPainter(WORLD)
-        self._drawing_reset, self._reset_walls = False, None
+
+    def _source_order(self) -> tuple[str, ...]:
+        return _MAZE_ORDER
+
+    def _source_rule(self, path, value, held) -> bool:
+        if path == "walls.positions":
+            return _maze_walls_fit(value, held)
+        entity = path.split(".")[0]
+        radius = held[f"{entity}.radius"]
+        return not _maze_touches(
+            value, radius, int(held["walls.number"]), held["walls.shape"], held["walls.positions"]
+        )
 
     def _hidden_state(self):
         return {
@@ -2027,54 +2692,44 @@ class SimplePointMaze(_GymReferencePort):
             self._wide = False
         return self
 
-    def _wall_rows(self):
-        """Host copies of the wall and radius leaves, read once per reset draw."""
-        rows = self._reset_walls
-        if rows is None:
-            rows = {
-                path: self._style[path].detach().cpu().numpy().reshape(self.B, -1)
-                for path in ("walls.number", "walls.positions", "walls.shape", "agent.radius", "goal.radius")
-            }
-            if self._drawing_reset:
-                self._reset_walls = rows
-        return rows
-
     def draw_reset_values(self, seed=None, options=None):
-        self._drawing_reset, self._reset_walls = True, None
-        try:
-            return super().draw_reset_values(seed, options)
-        finally:
-            self._drawing_reset, self._reset_walls = False, None
+        """Draw the reset as the source draws it: the named leaves, the rules, then the start of the goal image.
 
-    def _position_collides(self, value, instance, entity="agent"):
-        p = np.asarray(value, np.float32)
-        rows = self._wall_rows()
-        number = int(rows["walls.number"][instance, 0])
-        positions = rows["walls.positions"][instance].reshape(MAX_WALLS, 2)
-        shapes = rows["walls.shape"][instance].reshape(MAX_WALLS, 2)
-        radius = float(rows[f"{entity}.radius"][instance, 0])
-        for corner, shape in zip(positions[:number], shapes[:number], strict=True):
-            lo = np.minimum(corner, corner + shape)
-            hi = np.maximum(corner, corner + shape)
-            closest = np.clip(p, lo, hi)
-            if float(np.square(closest - p).sum()) <= radius**2:
-                return True
-        return False
-
-    def _reset_value_ok(self, path, value, instance):
-        if path in ("agent.position", "goal.position"):
-            return not self._position_collides(value, instance, path.split(".")[0])
-        return True
-
-    def _draw_reset_instance(self, tree, instance, sampled, values):
-        out = super()._draw_reset_instance(tree, instance, sampled, values)
-        leaf = tree["agent"]["position"]
-        for _ in range(1000):
-            candidate = leaf.sample()
-            if not self._position_collides(candidate, instance):
-                out["task.cached_goal_agent_position"] = candidate
-                return out
-        raise RuntimeError("agent.position rejection sampling did not converge")
+        The source draws its goal image with the agent at one more draw of ``agent.position``, which
+        ``task.cached_goal_agent_position`` keeps. ``variation_values``, which the source does not take, set their
+        leaves after the draws and before the rule checks. When the options name leaves or set values and a value
+        breaks a rule, the reset raises ``ValueError`` where the source raises, and the variation does not change.
+        A reset without ``options["variation"]`` checks only the rules of the ``variation_values``, so a variation
+        from ``set_variation`` that breaks a rule still resets.
+        """
+        leaves, values = self._reset_request(options)
+        named = "variation" in (options or {})
+        names = (options or {}).get("variation", leaves)
+        sampler = self._sampler()
+        rows = self._held_rows(sampler)
+        cached, drawn = [], set()
+        for instance, (held, row_seed) in enumerate(zip(rows, row_seed_list(seed, self.B), strict=True)):
+            try:
+                drawn |= sampler.draw(row_seed, held, names)
+                for path, value in values.items():
+                    if path in sampler.nodes:
+                        held.update(
+                            sampler.held({path: _instance_value(value, instance, self.B, sampler.width(path))})
+                        )
+                sampler.check(held, (drawn if named else set()) | set(values))
+                cached.append(sampler.leaf("agent.position", held, keep=False))
+            except _Refused as refusal:
+                raise self._refusal(instance, refusal) from None
+        reset_paths = {leaf.path for leaf in self.reset_leaves}
+        variation = {p: np.stack([held[p].reshape(-1) for held in rows]) for p in sampler.order if p in drawn}
+        variation = {p: v for p, v in variation.items() if p not in reset_paths}
+        variation.update({p: v for p, v in values.items() if p not in reset_paths})
+        self._restore_variation(variation)
+        out = {path: np.asarray(value) for path, value in variation.items()}
+        for path in reset_paths:
+            out[path] = np.stack([held[path] for held in rows]).astype(np.float32)
+        out["task.cached_goal_agent_position"] = np.stack(cached).astype(np.float32)
+        return out
 
     def _reset(self, seed=None, options=None):
         values = self.draw_reset_values(seed, options)
@@ -2102,8 +2757,8 @@ class SimplePointMaze(_GymReferencePort):
         rows = dict(
             background=style["background.color"] / 255.0,
             number=style["walls.number"].reshape(n),
-            shapes=style["walls.shape"].reshape(n, MAX_WALLS, 2),
-            positions=style["walls.positions"].reshape(n, MAX_WALLS, 2),
+            shapes=style["walls.shape"].reshape(n, self.max_walls, 2),
+            positions=style["walls.positions"].reshape(n, self.max_walls, 2),
             wall_color=style["walls.color"] / 255.0,
             goal=self._render_state[:n, 2:4].detach().cpu().numpy(),
             goal_radius=style["goal.radius"].reshape(n),
@@ -2111,9 +2766,23 @@ class SimplePointMaze(_GymReferencePort):
             agent=self._cached_goal_agent_position[:n].detach().cpu().numpy(),
             agent_radius=style["agent.radius"].reshape(n),
             agent_color=style["agent.color"] / 255.0,
+            show_goal=style["rendering.show_goal"].reshape(n) > 0.5,
         )
         images = goal_frames(self._goal_painter, rows, SIZE)
         self._cached_goal_image = torch.as_tensor(images, device=self.device)
+
+    def goal_render_state(self, state):
+        """Return ``(N, 4)`` compact rows of the goal frame, which ``render`` draws as the source draws its goal image.
+
+        The agent is at ``task.cached_goal_agent_position``, the extra start that the reset drew for the goal image,
+        and the goal is at ``goal.position``. ``render`` draws them with the current variation, so with
+        ``rendering.show_goal`` set to 0 the goal is not drawn. ``set_state`` refuses them.
+        """
+        self._check_open("goal_render_state")
+        if not isinstance(state, TensorDict):
+            raise TypeError("SimplePointMaze.goal_render_state needs a full State")
+        agent, goal = self._fields(state, ("task/cached_goal_agent_position", "goal/position"))
+        return torch.cat([agent, goal], dim=1).to(device=self.device, dtype=torch.float32)
 
     def scene(self, states, variation: dict | None = None, style=None) -> Scene2D:
         s = torch.as_tensor(states, device=self.device, dtype=torch.float32).reshape(-1, 4)
@@ -2122,11 +2791,11 @@ class SimplePointMaze(_GymReferencePort):
         sb = SceneBuilder(n, device=self.device, vertices=4)
 
         bg = sty["background.color"]
-        shape = sty["walls.shape"].reshape(n, MAX_WALLS, 2)
-        pos = sty["walls.positions"].reshape(n, MAX_WALLS, 2)
+        shape = sty["walls.shape"].reshape(n, self.max_walls, 2)
+        pos = sty["walls.positions"].reshape(n, self.max_walls, 2)
         num = sty["walls.number"].trunc()
         wcol = sty["walls.color"]
-        for i in range(MAX_WALLS):
+        for i in range(self.max_walls):
             # Keep disabled wall slots so primitive count stays fixed; rectangles use center coordinates.
             sb.add_rect(pos[:, i] + 0.5 * shape[:, i], shape[:, i], wcol, enabled=num > i)
         # Static caching is valid only when wall appearance is shared across the batch.
@@ -2136,7 +2805,7 @@ class SimplePointMaze(_GymReferencePort):
         bg64 = bg.to(torch.float64)
         goal64 = sty["goal.color"].to(torch.float64)
         goal_blend = torch.floor(bg64 + (goal64 - bg64) * ((128.0 - 1e-9) / 255.0)).to(torch.float32)
-        sb.add_disc(s[:, 2:4], sty["goal.radius"], goal_blend)
+        sb.add_disc(s[:, 2:4], sty["goal.radius"], goal_blend, enabled=sty["rendering.show_goal"] > 0.5)
         sb.add_disc(s[:, 0:2], sty["agent.radius"], sty["agent.color"])
 
         # Draw the axes border last, above walls. The gray top band is row 1, below the black row 0.
@@ -2173,12 +2842,12 @@ class SimplePointMaze(_GymReferencePort):
         return super()._render(states, size=t, supersample=supersample, variation=variation, style=style, out=out)
 
     def _wall_boxes(self, sty, n):
-        shape = sty["walls.shape"].reshape(n, MAX_WALLS, 2)
-        pos = sty["walls.positions"].reshape(n, MAX_WALLS, 2)
+        shape = sty["walls.shape"].reshape(n, self.max_walls, 2)
+        pos = sty["walls.positions"].reshape(n, self.max_walls, 2)
         num = sty["walls.number"].trunc().view(n, 1)
         lo = torch.minimum(pos, pos + shape)
         hi = torch.maximum(pos, pos + shape)
-        live = torch.arange(MAX_WALLS, device=self.device).view(1, -1) < num
+        live = torch.arange(self.max_walls, device=self.device).view(1, -1) < num
         return lo, hi, live
 
     def _collides(self, p, sty, n) -> torch.Tensor:
