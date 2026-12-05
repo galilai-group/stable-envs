@@ -281,10 +281,24 @@ VARIATION_MAPS: dict[str, VariationMap] = {
     # them against swm.
     "TwoRoom": VariationMap(
         swm_id="swm/TwoRoom-v1",
-        identical=("agent.color", "agent.radius", "agent.speed", "agent.position", "target.position")
+        identical=(
+            "agent.color",
+            "agent.radius",
+            "agent.speed",
+            "agent.position",
+            "target.position",
+            "target.color",
+            "target.radius",
+            "rendering.render_target",
+            "wall.border_color",
+        )
         + _TWOROOM_STRUCTURE,
-        swm_only={k: v for k, v in _TWOROOM_SWM_ONLY.items() if k not in ("agent.position", "target.position")},
         dead_upstream=_MIN_STEPS_DEAD,
+        notes={
+            "rendering.render_target": "the target is drawn from the full State's hidden target; compact rows "
+            "alone cannot draw it. Gated by tests/unit/test_nav_tworoom_swm.py against swm",
+            "wall.border_color": "carried so that reset can sample it; swm reads it nowhere, and nor does TwoRoom",
+        },
     ),
     "TwoRoomTarget": VariationMap(
         swm_id="swm/TwoRoom-v1",

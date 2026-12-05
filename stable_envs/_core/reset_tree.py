@@ -33,7 +33,7 @@ class PathSeeder:
                 keys = list(node.spaces)
                 chain.append((node, keys.index(part), len(keys)))
                 node = node.spaces[part]
-            if type(node) not in (spaces.Box, spaces.Discrete):
+            if type(node) not in (spaces.Box, spaces.Discrete, spaces.MultiDiscrete):
                 self.exact = False
             self.chains.append((chain, node))
 
