@@ -34,6 +34,20 @@ with snv.CartPole(num_envs=8, device="cpu", max_episode_steps=200, sutton_barto_
     print(env.max_episode_steps, env.gymnasium_options)  # 200 {'sutton_barto_reward': True}
 ```
 
+`reset` takes the reset options of the Gymnasium environment, with Gymnasium's names and defaults. These options set the bounds of the uniform distribution that gives the initial state. Every simulation backend applies them. Each option is one number for all rows, and it applies only to the reset that gets it. Other option names raise `ValueError`.
+
+| Class | Options | Default | Effect |
+|---|---|---|---|
+| CartPole, Acrobot | `low`, `high` | `-0.05`, `0.05` (CartPole); `-0.1`, `0.1` (Acrobot) | The bounds of each initial state variable. |
+| MountainCar, MountainCarContinuous | `low`, `high` | `-0.6`, `-0.4` | The bounds of the initial position. The initial velocity is 0. |
+| Pendulum | `x_init`, `y_init` | `pi`, `1.0` | The initial angle is in [`-x_init`, `x_init`], and the initial angular velocity is in [`-y_init`, `y_init`]. |
+
+```python
+# gymnasium.make("Pendulum-v1").reset(seed=0, options={"x_init": 1.0, "y_init": 0.5})
+with snv.Pendulum(num_envs=8, device="cpu") as env:
+    state = env.reset(seed=0, options={"x_init": 1.0, "y_init": 0.5})
+```
+
 ## Simulation
 
 The `simulation_backend` argument selects how the batch steps:
