@@ -209,7 +209,7 @@ class DMCBatchAdapter(SimulatorAdapter):
         """
         columns = self._columns
         model_fields = model_columns(columns)
-        if not gauss_free or model_fields:
+        if not gauss_free or model_fields or (envs and hasattr(envs[0].task, "export_row")):
             for i, env in zip(ids, envs, strict=True):
                 write_task_row(columns, i, env, model_fields)
             return
@@ -320,10 +320,15 @@ class DMCBatchAdapter(SimulatorAdapter):
         self.instances._check_open()
         actions, active = self.instances.check_step(actions, active)
         ctrl, reward = self._transform(actions), np.zeros(self.num_envs)
+        terminate = getattr(self.task, "termination", None)
+        # A row whose task terminates skips the rest of the action, as the registered wrapper breaks its repeat loop.
+        done = None if terminate is None else np.zeros(self.num_envs, np.bool_)
         for _ in range(2):
             # While every environment is more than one substep from its limit, no environment resets or reaches it.
             quiet = self._margin > 1
             reset = self._reset_next if active is None else self._reset_next & active
+            if done is not None and done.any():
+                reset = reset & ~done
             resetting = not quiet and reset.any()
             if resetting:
                 reset = reset.copy()
@@ -337,6 +342,8 @@ class DMCBatchAdapter(SimulatorAdapter):
                 # Rows outside ``active`` keep their controls and physics.
                 self._ctrl[active] = ctrl[active]
                 stepped = active & ~reset if resetting else active
+            if done is not None and done.any():
+                stepped = ~done if stepped is None else stepped & ~done
             self.b.step(stepped, self._nsub, stage=self._vel)
             if (self._warning > self._warnings).any():
                 bad = np.flatnonzero((self._warning > self._warnings).any(axis=1))
@@ -347,21 +354,30 @@ class DMCBatchAdapter(SimulatorAdapter):
             else:
                 reward += self.task.reward()
                 self._count += 1
+            if done is not None:
+                # dm_control checks the termination of every row that stepped, and resets it at its next step.
+                done |= terminate(self._columns) & (True if stepped is None else stepped)
+                if done.any():
+                    quiet = False
             if quiet:
                 self._margin -= 1
             else:
                 self._reset_next = self._count >= self._limit
-                self._margin = float((self._limit - self._count).min())
+                if done is not None and done.any():
+                    self._reset_next |= done
+                    self._margin = 0.0
+                else:
+                    self._margin = float((self._limit - self._count).min())
         self._cumulative += reward
         out = {
             ("reward",): reward,
-            ("terminated",): np.zeros(self.num_envs, np.bool_),
+            ("terminated",): np.zeros(self.num_envs, np.bool_) if done is None else done,
             ("truncated",): np.zeros(self.num_envs, np.bool_),
             ("observation",): self.task.observation(),
             ("score",): self._cumulative / 1000.0,
         }
         if (info := self.task.info()) is not None:
-            out["success",] = np.array(info[0], np.float64)
+            out["success",] = np.array(info[0] if done is None else done, np.float64)
             out.update({("info", k): np.array(v) for k, v in info[1].items()})
         return out
 

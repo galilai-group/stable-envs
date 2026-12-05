@@ -199,6 +199,21 @@ def _floor_friction(geom):
 
 _CART_MASS = Leaf("agent.cart_mass", 0.5, 1.5, 1.0, (_physics.GeomMass("agent.cart_mass", "cart", 1.0, per="mass"),))
 
+_FINGER = (
+    _density("agent.proximal_density", "proximal"),
+    _density("agent.fingertip_density", "fingertip"),
+    _density("spinner.density", "cap1", "cap2"),
+    Leaf(
+        "spinner.friction",
+        0.0,
+        1.0,
+        0.1,
+        (_physics.ModelField("spinner.friction", "dof_frictionloss", "joint", "hinge"),),
+    ),
+)
+
+_REACHER = (_density("agent.arm_density", "arm"), _density("agent.finger_density", "finger"))
+
 LEAVES: dict[str, tuple[Leaf, ...]] = {
     "acrobot": _gravity(),
     "pendulum": _gravity(),
@@ -210,20 +225,12 @@ LEAVES: dict[str, tuple[Leaf, ...]] = {
         Leaf("ball.density", 500.0, 1500.0, 1000.0, (SphereDensity("ball.density", "ball", 1000.0),)),
         Leaf("ball.size", 0.01, 0.05, 0.025, (SphereRadius("ball.size", "ball"),)),
     ),
-    "finger": (
-        _density("agent.proximal_density", "proximal"),
-        _density("agent.fingertip_density", "fingertip"),
-        _density("spinner.density", "cap1", "cap2"),
-        Leaf(
-            "spinner.friction",
-            0.0,
-            1.0,
-            0.1,
-            (_physics.ModelField("spinner.friction", "dof_frictionloss", "joint", "hinge"),),
-        ),
-    ),
+    "finger": _FINGER,
+    "finger-spin": _FINGER,
+    "finger-turn_easy": _FINGER,
     "manipulator": (_density("agent.upper_arm_density", "upper_arm"), _density("agent.hand_density", "hand")),
-    "reacher": (_density("agent.arm_density", "arm"), _density("agent.finger_density", "finger")),
+    "reacher": _REACHER,
+    "reacher-qpos_match": _REACHER,
     "quadruped": (
         *_gravity(),
         _density("agent.torso_density", "torso"),

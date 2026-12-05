@@ -67,6 +67,7 @@ ADOPTED: dict[str, tuple[tuple[str, ...], list[Path]]] = {
                 "point_mass_easy",
                 "quadruped",
                 "reacher",
+                "reacher_qpos_match",
                 "swimmer_swimmer6",
                 "walker",
             )
