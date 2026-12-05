@@ -55,7 +55,6 @@ def _require_fork() -> None:
         )
 
 
-@register
 def _names_no_leaf(variation) -> bool:
     """Whether a render ``variation`` is None, an empty mapping or rows without columns."""
     if variation is None or isinstance(variation, Mapping):
@@ -63,6 +62,7 @@ def _names_no_leaf(variation) -> bool:
     return np.asarray(variation.cpu() if torch.is_tensor(variation) else variation).size == 0
 
 
+@register
 class MiniWorldMovingBlockWorld(Env):
     """MovingBlockWorld environments stepped in one batch, with complete restorable state and Miniworld's own frames.
 
