@@ -21,6 +21,7 @@ from . import (  # noqa: F401
     point_mass,
     quadruped,
     reacher,
+    reacher_qpos,
     suite,
     swimmer,
     trackcom,
@@ -96,6 +97,7 @@ from .quadruped import (  # noqa: F401
     _TranscribedQuadrupedModel,
 )
 from .reacher import DMCReacher, DMCReacherEasy  # noqa: F401
+from .reacher_qpos import DMCReacherQPosMatch  # noqa: F401
 from .suite import DMControlSuite  # noqa: F401
 from .swimmer import SPECULAR_NOTE, TRACKCOM_RENDER_FLAGS, DMCSwimmerSwimmer6  # noqa: F401
 from .trackcom import DMControlTrackCom, _tc_context, _TCtx  # noqa: F401

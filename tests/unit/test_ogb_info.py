@@ -22,6 +22,7 @@ def _upstream(env):
     info = env.compute_ob_info()
     info["success"] = env._success
     info["goal"] = env._cur_goal_ob
+    info["observation"] = env.compute_observation()
     return info
 
 

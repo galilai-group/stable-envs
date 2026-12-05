@@ -78,6 +78,57 @@ PIXEL_ALPHAS = {
 # MjModel arrays written per environment after compilation; environments sharing a model swap them in.
 INSTANCE_FIELDS = ("geom_rgba", "mat_rgba", "site_pos", "dof_damping", "actuator_gainprm", "actuator_biasprm")
 
+#: The constructor arguments of OGBench's ``ManipSpaceEnv``, ``CubeEnv`` and ``SceneEnv`` that Cube/Scene take, with
+#: OGBench's defaults.
+SOURCE_DEFAULTS = {
+    "mode": "task",
+    "terminate_at_goal": True,
+    "success_timing": "post",
+    "permute_blocks": True,
+    "use_oracle_rep": False,
+    "physics_timestep": 0.002,
+    "control_timestep": 0.05,
+}
+#: Reset options that take one value for the batch or one value per environment.
+ROW_OPTIONS = ("task_id", "task_info", "qpos", "qvel", "button_states")
+SOURCE_STATE = ("qpos", "qvel", "button_states")
+
+
+def source_config(config=None):
+    """``SOURCE_DEFAULTS`` with the entries of ``config``, checked as OGBench checks them."""
+    config = dict(config or {})
+    unknown = set(config) - set(SOURCE_DEFAULTS)
+    if unknown:
+        raise ValueError(f"Unknown Cube/Scene source options {sorted(unknown)}")
+    result = {**SOURCE_DEFAULTS, **config}
+    if result["mode"] not in ("task", "data_collection"):
+        raise ValueError(f"mode must be 'task' or 'data_collection', got {result['mode']!r}")
+    if result["success_timing"] not in ("pre", "post"):
+        raise ValueError(f"success_timing must be 'pre' or 'post', got {result['success_timing']!r}")
+    for key in ("terminate_at_goal", "permute_blocks", "use_oracle_rep"):
+        if not isinstance(result[key], (bool, np.bool_)):
+            raise ValueError(f"{key} must be a bool, got {result[key]!r}")
+        result[key] = bool(result[key])
+    for key in ("physics_timestep", "control_timestep"):
+        value = result[key]
+        if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating)):
+            raise ValueError(f"{key} must be a positive number, got {value!r}")
+        if not np.isfinite(value) or value <= 0:
+            raise ValueError(f"{key} must be a positive number, got {value!r}")
+        result[key] = float(value)
+    steps = result["control_timestep"] / result["physics_timestep"]
+    if abs(steps - round(steps)) > 1e-6 or round(steps) < 1:
+        raise ValueError(
+            f"control_timestep {result['control_timestep']} must be a positive integer multiple of "
+            f"physics_timestep {result['physics_timestep']}"
+        )
+    return result
+
+
+def changed_config(config):
+    """The entries of a ``source_config`` result that differ from OGBench's defaults, in key order."""
+    return {key: value for key, value in sorted(config.items()) if value != SOURCE_DEFAULTS[key]}
+
 
 def arm_alpha(pixel_alpha, opacity):
     """The arm material alpha for ``agent.opacity``: the pixel-task alpha at 0, opaque at 1."""
@@ -263,12 +314,15 @@ class Compatibility:
     ``np.random.seed(seed)`` at each seeded reset. The arm starts at
     ``agent.ee_start_position`` instead of OGBench's sampled position only when the
     reset options name that leaf or its anchor is not the registered default.
+
+    ``config`` holds OGBench's constructor arguments (see ``SOURCE_DEFAULTS``). OGBench builds the object in task
+    mode, so that its tasks exist; ``mode="data_collection"`` makes each reset one of OGBench's data-collection mode.
     """
 
     _pool = None
     _shared = None
 
-    def __init__(self, *, seed=0, reward_task_id=None, pool=None):
+    def __init__(self, *, seed=0, reward_task_id=None, pool=None, config=None):
         if version("ogbench") != "1.2.1":
             raise RuntimeError(
                 f"Cube/Scene CPU semantics require unmodified ogbench==1.2.1, found {version('ogbench')}: "
@@ -276,6 +330,11 @@ class Compatibility:
             )
         if reward_task_id is not None and (type(reward_task_id) is not int or reward_task_id not in range(6)):
             raise ValueError("reward_task_id must be None or an integer in 0..5")
+        config = source_config(config)
+        if config["mode"] == "data_collection" and reward_task_id is not None:
+            raise ValueError("reward_task_id selects a task; mode='data_collection' has no task")
+        self._config = config
+        self._reset_mode = config["mode"]
         self._action_box = None
         self._pool = pool
         self._arm_pinned = False
@@ -287,6 +346,12 @@ class Compatibility:
             width=224,
             visualize_info=False,
             reward_task_id=reward_task_id,
+            permute_blocks=config["permute_blocks"],
+            terminate_at_goal=config["terminate_at_goal"],
+            success_timing=config["success_timing"],
+            use_oracle_rep=config["use_oracle_rep"],
+            physics_timestep=config["physics_timestep"],
+            control_timestep=config["control_timestep"],
         )
         gym.Env.reset(self, seed=self._construction_seed)
         self.variation_space = variation_tree(self)
@@ -371,10 +436,13 @@ class Compatibility:
         if options is not None and not isinstance(options, dict):
             raise TypeError("Reset options must be a dictionary")
         options = copy.deepcopy(options or {})
+        if self._reset_mode == "data_collection" and {"task_id", "task_info"} & options.keys():
+            raise ValueError("mode='data_collection' draws its own target; task_id and task_info need mode='task'")
         if "task_id" in options:
             options["task_id"] = int(task_ids(options["task_id"], None, self.num_tasks)[0])
         if "task_info" in options:
             self.validate_task(options["task_info"])
+        self._validate_source_state(options)
         selected = options.get("variation", CUBE_SAMPLES if self.family == "Cube" else ())
         if not isinstance(selected, (list, tuple)) or any(k not in self.supported_variations for k in selected):
             raise ValueError("Unsupported registered Variation sample")
@@ -388,14 +456,44 @@ class Compatibility:
                 raise ValueError(f"Invalid Variation {key}")
         return options
 
+    def _validate_source_state(self, options):
+        """Check the ``qpos``, ``qvel`` and Scene ``button_states`` options, the arguments of OGBench's ``set_state``."""
+        given = [key for key in SOURCE_STATE if key in options]
+        if not given:
+            return
+        need = ("qpos", "qvel", "button_states") if self.family == "Scene" else ("qpos", "qvel")
+        if "button_states" in given and self.family != "Scene":
+            raise ValueError("Cube has no buttons; the button_states reset option is Scene's")
+        if set(given) != set(need):
+            raise ValueError(f"Starting from a source state needs the reset options {list(need)}, got {given}")
+        sizes = {"qpos": self.model.nq, "qvel": self.model.nv, "button_states": getattr(self, "_num_buttons", 0)}
+        for key in need:
+            value = np.asarray(options[key])
+            if value.shape != (sizes[key],) or value.dtype.kind not in "iuf" or not np.isfinite(value).all():
+                raise ValueError(
+                    f"The {key} reset option must be {sizes[key]} finite numbers, got shape {value.shape}"
+                )
+            options[key] = value.astype(np.int64 if key == "button_states" else np.float64)
+        if self.family == "Scene" and not np.isin(options["button_states"], (0, 1)).all():
+            raise ValueError("The button_states reset option holds 0 or 1 per button")
+        cube = int(self.model.joint("object_joint_0").qposadr[0])
+        if not np.isclose(np.linalg.norm(options["qpos"][cube + 3 : cube + 7]), 1.0, atol=1e-6, rtol=0):
+            raise ValueError("The qpos reset option must hold a unit cube quaternion")
+
     def instance_options(self, options, batch):
-        """Validated options per environment; ``task_id`` and ``variation_values`` entries may be per environment."""
+        """Validated options per environment.
+
+        A ``variation_values`` entry and the ``ROW_OPTIONS`` may hold one value per environment: ``task_id`` as
+        ``batch`` integers, ``task_info`` as ``batch`` dictionaries or one dictionary whose arrays have a leading
+        ``batch`` axis, and ``qpos``, ``qvel`` and ``button_states`` as ``(batch, size)`` arrays.
+        """
         if options is not None and not isinstance(options, dict):
             raise TypeError("Reset options must be a dictionary")
         options = options or {}
         values = options.get("variation_values")
         tasks = task_ids(options["task_id"], batch, self.num_tasks) if "task_id" in options else None
-        if not isinstance(values, dict) and tasks is None:
+        rows = [key for key in ROW_OPTIONS if key in options and key != "task_id"]
+        if not isinstance(values, dict) and tasks is None and not rows:
             return [self.validate_options(options)] * batch
         instances = []
         for instance in range(batch):
@@ -406,8 +504,44 @@ class Compatibility:
                 }
             if tasks is not None:
                 row["task_id"] = int(tasks[instance])
+            for key in rows:
+                row[key] = self._row_option(key, options[key], instance, batch)
             instances.append(self.validate_options(row))
         return instances
+
+    def _row_option(self, key, value, instance, batch):
+        """Environment ``instance``'s entry of the reset option ``key``, which holds one value or one per environment."""
+        if hasattr(value, "detach"):
+            value = value.detach().cpu().numpy()
+        if key == "task_info":
+            if isinstance(value, (list, tuple)):
+                if len(value) != batch:
+                    raise ValueError(f"task_info needs one dictionary or one per environment ({batch})")
+                return value[instance]
+            return self._task_row(value, self.task_infos[0], instance, batch)
+        sizes = {"qpos": self.model.nq, "qvel": self.model.nv, "button_states": getattr(self, "_num_buttons", 0)}
+        value = np.asarray(value)
+        if value.ndim == 2 and value.shape == (batch, sizes[key]):
+            return value[instance]
+        return value
+
+    def _task_row(self, value, template, instance, batch):
+        if isinstance(template, dict):
+            if not isinstance(value, dict):
+                return value
+            return {
+                key: self._task_row(item, template.get(key), instance, batch) if key in template else item
+                for key, item in value.items()
+            }
+        if template is None or isinstance(template, str):
+            return value
+        if hasattr(value, "detach"):
+            value = value.detach().cpu().numpy()
+        shape = np.shape(template)
+        if np.shape(value) == (batch, *shape) and np.shape(value) != shape:
+            row = np.asarray(value)[instance]
+            return row if shape else row.item()
+        return value
 
     def _instance_value(self, key, value, instance, batch):
         if key not in self.supported_variations:
@@ -488,7 +622,8 @@ class Compatibility:
         if seed is not None:
             self._seed_owned(seed)
             gym.Env.reset(self, seed=seed)
-        if self._reward_task_id is None and not {"task_id", "task_info"} & options.keys():
+        collecting = self._reset_mode == "data_collection"
+        if self._reward_task_id is None and not collecting and not {"task_id", "task_info"} & options.keys():
             options["task_id"] = int(self.task_rng.randint(1, self.num_tasks + 1))
         tree = self.variation_space
         tree.seed(int(self.variation_parent.integers(0, 2**63, dtype=np.int64)))
@@ -506,11 +641,38 @@ class Compatibility:
             not isinstance(explicit_size, np.ndarray) or explicit_size.dtype == np.float32
         )
         tree.set_value(options.get("variation_values", {}))
-        # Every reset starts a task-mode episode; ``set_task`` moves it to data-collection targets.
-        self._mode, self._target_task, self._target_block = "task", "cube", 0
+        # A reset starts an episode in the constructor's mode; ``set_task`` moves a task-mode episode to
+        # data-collection targets. A data-collection reset keeps the targets that its draw leaves, as OGBench does.
+        self._mode = self._reset_mode
+        if not collecting:
+            self._target_task, self._target_block = "cube", 0
+            if self.family == "Scene":
+                self._target_button = 0
+        if collecting:
+            # OGBench's data-collection mode has no task: the State holds task ID -1 and a zero task payload.
+            self.cur_task_id = None
+            self.cur_task_info = _zero_task(self.task_infos[0])
+        result = super().reset(seed=seed, options=options)
+        if "qpos" in options:
+            self._start_from(options)
+            result = self.compute_observation(), self.get_reset_info()
+        return result
+
+    def _start_from(self, options):
+        """OGBench's ``set_state`` with the reset options, then the end of OGBench's ``initialize_episode`` and reset.
+
+        The task, goal and targets of the reset stay. ``pre_step``, ``mj_forward`` and ``post_step`` recompute the
+        cached sites, the previous position and, for Scene, the locks; success is False, as after every reset.
+        """
         if self.family == "Scene":
-            self._target_button = 0
-        return super().reset(seed=seed, options=options)
+            self.set_state(options["qpos"], options["qvel"], options["button_states"])
+        else:
+            self.set_state(options["qpos"], options["qvel"])
+        self.pre_step()
+        mujoco.mj_forward(self._model, self._data)
+        self.post_step()
+        self._success = False
+        mujoco.mj_forward(self._model, self._data)
 
     def set_task(self, seed=None):
         """Draw a new target as OGBench's data-collection mode does; the episode then scores that target only.
@@ -550,6 +712,12 @@ class Compatibility:
             self._prev_qvel = self.data.qvel.copy()
         self._observed_scene = None
         result = super().initialize_episode()
+        if self._mode == "data_collection":
+            # OGBench's data-collection mode takes no goal observation. The State keeps zeros and the start scene.
+            self.goal_scene = self.scene_now()
+            goal = self.compute_oracle_observation() if self._use_oracle_rep else self.compute_observation()
+            self._cur_goal_ob = np.zeros_like(goal)
+            return result
         # In task mode the last observation of initialize_episode is the goal observation, taken where OGBench
         # draws its goal image.
         if self._observed_scene is None:
@@ -716,6 +884,17 @@ class CompatibleScene(Compatibility, SceneEnv):
             for gid in self._button_geom_ids_list[i]:
                 self.model.geom_rgba[gid] = [*color, 1.0]
             self.model.material(("drawer_handle", "window_handle")[i]).rgba[:] = [*color, 1.0]
+
+
+def _zero_task(template):
+    """A task payload with the keys and shapes of ``template`` and zero numbers."""
+    if isinstance(template, dict):
+        return {key: _zero_task(value) for key, value in template.items()}
+    if isinstance(template, str):
+        return "none"
+    if isinstance(template, np.ndarray):
+        return np.zeros_like(template)
+    return type(template)(0)
 
 
 _FAMILIES = {"Cube": CompatibleCube, "Scene": CompatibleScene}

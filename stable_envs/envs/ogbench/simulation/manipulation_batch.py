@@ -20,6 +20,7 @@ from .compatibility import (
     CompatibleScene,
     compiled_fields,
     compiled_key,
+    source_config,
 )
 from .manipulation import (
     DYNAMIC_FIELDS,
@@ -73,6 +74,8 @@ def physics_model(env):
     )
     model = mujoco.MjModel.from_xml_string(xml, mjcf_utils.get_assets(root))
     copy_model_fields(env.model, model)
+    # OGBench sets the physics timestep after compiling.
+    model.opt.timestep = env.model.opt.timestep
     return model
 
 
@@ -158,24 +161,30 @@ class OneInstance:
 WORKER_MIN_ENVS = 2
 
 
-def make_instances(family, num_envs, seed, reward_task_id):
+def make_instances(family, num_envs, seed, reward_task_id, config=None):
     """The OGBench objects that reset, restore and vary the environments: in worker processes from two environments."""
     cpus = cpu_affinity()
     count = process_count(num_envs, cpus, path="ogb-sim", min_envs=WORKER_MIN_ENVS)
     if count:
         from .manipulation_process import OGBManipulationProcessAdapter
 
-        return OGBManipulationProcessAdapter(family, num_envs, "cpu", seed, reward_task_id, processes=count, cpus=cpus)
-    return OGBManipulationAdapter(family, num_envs, "cpu", seed, reward_task_id)
+        return OGBManipulationProcessAdapter(
+            family, num_envs, "cpu", seed, reward_task_id, processes=count, cpus=cpus, config=config
+        )
+    return OGBManipulationAdapter(family, num_envs, "cpu", seed, reward_task_id, config=config)
 
 
-def metadata_env(family):
+def metadata_env(family, config=None):
     """One reset OGBench object for the model, the controller and the ids that the step reads."""
-    env = (CompatibleCube if family == "Cube" else CompatibleScene)(seed=0)
+    env = (CompatibleCube if family == "Cube" else CompatibleScene)(seed=0, config=config)
     env.reset(seed=0)
-    if env._success_timing != "post" or env._mode != "task" or not env._terminate_at_goal:
-        raise ValueError("The Cube/Scene batch follows OGBench's task mode with post-step success")
     return env
+
+
+def check_instances(instances, config):
+    """Refuse OGBench objects built with other constructor arguments than the batch."""
+    if getattr(instances, "config", config) != config:
+        raise ValueError("The OGBench objects were built with other constructor arguments than the batch")
 
 
 class InstanceModels:
@@ -240,17 +249,33 @@ class OGBManipulationBatchAdapter:
 
     execution_mode = "DELEGATED_CPU"
 
-    def __init__(self, family, num_envs=1, device="cpu", seed=0, reward_task_id=None, *, threads=None, instances=None):
+    def __init__(
+        self,
+        family,
+        num_envs=1,
+        device="cpu",
+        seed=0,
+        reward_task_id=None,
+        *,
+        threads=None,
+        instances=None,
+        config=None,
+    ):
         if family not in ("Cube", "Scene") or type(num_envs) is not int or num_envs < 1:
             raise ValueError("Cube/Scene require a positive integer batch")
         self.family, self.num_envs, self.device = family, num_envs, torch.device(device)
         self.cls = CompatibleCube if family == "Cube" else CompatibleScene
+        self.config = config = source_config(config)
         self._closed = False
         self.physics = self._control = None
+        if instances is not None:
+            check_instances(instances, config)
         # Workers spawn before the batch threads start.
-        self.instances = make_instances(family, num_envs, seed, reward_task_id) if instances is None else instances
+        self.instances = (
+            make_instances(family, num_envs, seed, reward_task_id, config) if instances is None else instances
+        )
         try:
-            self._meta = env = metadata_env(family)
+            self._meta = env = metadata_env(family, config)
             threads = native_threads(num_envs) if threads is None else max(1, min(int(threads), num_envs))
             if num_envs == 1:
                 # The environment's model keeps the Variation's fields; _base keeps the defaults.
@@ -302,6 +327,8 @@ class OGBManipulationBatchAdapter:
         self._workspace = env._workspace_bounds
         self._object_bounds = env._object_sampling_bounds
         self._reward_task = reward_task_id is not None
+        self._terminate = config["terminate_at_goal"]
+        self._success_before = config["success_timing"] == "pre"
         if family == "Scene":
             self._buttons = np.array(
                 [int(env.model.joint(f"buttonbox_joint_{i}").qposadr[0]) for i in range(env._num_buttons)]
@@ -385,7 +412,7 @@ class OGBManipulationBatchAdapter:
         self._outputs = {
             "reward": np.where(success, 1.0, 0.0) if not self._reward_task else np.zeros(self.num_envs),
             "success": success.copy(),
-            "terminated": success.copy(),
+            "terminated": success & self._terminate,
             "truncated": np.zeros(self.num_envs, bool),
         }
 
@@ -559,6 +586,10 @@ class OGBManipulationBatchAdapter:
     def _advance(self, actions, ids):
         # Every environment steps in most calls; a slice selects them without index copies.
         rows = slice(None) if ids is self._all else ids
+        if self._success_before:
+            # success_timing="pre": the outputs are those of the State before the action, as OGBench computes them.
+            before = self._success[rows, 0].copy()
+            parts_before = self._parts(rows) if self._reward_task else None
         site_xpos, site_xmat = self._site_xpos, self._site_xmat
         # The pinch site is the first cached site row.
         self._control.control(actions, self._qpos, site_xpos[rows, 0], site_xmat[rows, 0], self._ctrl, ids)
@@ -573,14 +604,7 @@ class OGBManipulationBatchAdapter:
         if scene:
             self._scene_post_step(ids, button_pos)
         self._cache_sites(rows)
-        cube = self._reached(self._qpos[rows, self._cube : self._cube + 3] - self._mocap_pos[rows, self._target], 0.04)
-        if scene:
-            buttons = self._buttons_now[rows] == self._buttons_goal[rows]
-            drawer = np.abs(self._qpos[rows, self._drawer] - self._drawer_goal[rows, 0]) <= 0.04
-            window = np.abs(self._qpos[rows, self._window] - self._window_goal[rows, 0]) <= 0.04
-            parts = np.concatenate([cube[:, None], buttons, drawer[:, None], window[:, None]], axis=1)
-        else:
-            parts = cube[:, None]
+        parts = self._parts(rows)
         success = parts.all(axis=1)
         if scene and self._collecting:
             # OGBench's data-collection mode scores the target only: the cube, one button, the drawer or the window.
@@ -589,14 +613,26 @@ class OGBManipulationBatchAdapter:
             target = parts[np.arange(len(parts)), column]
             success = np.where(self._mode[rows, 0] == 1, target, success)
         self._success[rows, 0] = success
+        if self._success_before:
+            success, parts = before, parts_before
         out = self._outputs
         if self._reward_task:
             out["reward"][rows] = parts.sum(axis=1).astype(np.float64) - parts.shape[1]
         else:
             out["reward"][rows] = np.where(success, 1.0, 0.0)
         out["success"][rows] = success
-        out["terminated"][rows] = success
+        out["terminated"][rows] = success & self._terminate
         out["truncated"][rows] = False
+
+    def _parts(self, rows):
+        """OGBench's ``_compute_successes`` of the environments ``rows``: one column per cube, button, drawer, window."""
+        cube = self._reached(self._qpos[rows, self._cube : self._cube + 3] - self._mocap_pos[rows, self._target], 0.04)
+        if self.family != "Scene":
+            return cube[:, None]
+        buttons = self._buttons_now[rows] == self._buttons_goal[rows]
+        drawer = np.abs(self._qpos[rows, self._drawer] - self._drawer_goal[rows, 0]) <= 0.04
+        window = np.abs(self._qpos[rows, self._window] - self._window_goal[rows, 0]) <= 0.04
+        return np.concatenate([cube[:, None], buttons, drawer[:, None], window[:, None]], axis=1)
 
     def _cache_sites(self, rows):
         self._site_xpos[rows] = self._out_site_xpos[rows][:, self._pos_sites]

@@ -332,6 +332,23 @@ class CraftaxEnv(Env):
             result["frames"] = _steps(drawn, frames, length)
         return result
 
+    def source_info(self, state):
+        """Return upstream Craftax's step info, observation and achievements for each batch row of ``state``.
+
+        The ``"Achievements/<name>"`` keys and ``"discount"`` (and ``"score"`` for Craftax-Classic) are the info
+        dict of upstream's step: an achievement is 100 when the row's episode is over and the achievement is
+        unlocked, and 0 otherwise; ``discount`` is 0 when the episode is over and 1 otherwise. ``"observation"`` is
+        the observation that upstream's ``reset`` and ``step`` return for this state: the symbolic vector of the
+        symbolic classes, and the float pixel image of the pixel classes. ``"achievements"`` is the bool vector of
+        unlocked achievements in the state, in upstream's ``Achievement`` order. Each row uses the ``EnvParams``
+        values that its state holds.
+        """
+        state = self._checked(state, "source_info")
+        n = int(state.batch_size[0])
+        if n == 0:
+            raise ValueError(f"{type(self).__name__}.source_info: the State has no rows")
+        return build_tensordict(self._k.source_info(state, self.device), [n], self.device)
+
     def _render_state_input(self, state, *, size=None, supersample=None, variation=None, style=None, out=None):
         """Draw ``(N, H, W, 3)`` uint8 frames from a state of any batch, or from the live environments.
 

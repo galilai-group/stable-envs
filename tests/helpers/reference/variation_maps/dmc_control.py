@@ -216,12 +216,10 @@ _LIGHT_BASE = {
 
 
 def _light_reason(base: float) -> str:
-    lo = 0.2 * base
     return (
         f"mapped to light.diffuse_scale with factor 1/{base} — the compiled model's own light "
-        f"diffuse. RANGE GAP at the dark end: our scale is Box(0.2, 1.8), so the reachable "
-        f"intensity is [{lo:.3f}, 1.0] (1.8 * {base} clips to 1.0 at the bright end, which costs "
-        f"nothing because swm's range stops at 1.0), and swm's [0, {lo:.3f}) is not reachable. "
+        f"diffuse. Our scale is Box(0, 1.8), so swm's whole range [0, 1.0] is reachable (1.8 * {base} "
+        f"clips to 1.0 at the bright end, which costs nothing because swm's range stops at 1.0). "
         f"swm's default 0.7 is reached at scale {0.7 / base:.6f}."
     )
 
@@ -628,10 +626,9 @@ for _cell in ("DMCCartpoleBalance", "DMCCartpoleSwingup"):
 MAPS: dict[str, VariationMap] = {**_CLASSIC_MAPS, **_DMC_MAPS}
 
 
-#: ``light.intensity`` is mapped over 86-88 % of its range; the gap is recorded here.
-#: ``cell -> (base, reachable_low, reachable_high, note)``.
+#: ``light.intensity`` is mapped over its whole range. ``cell -> (base, reachable_low, reachable_high, note)``.
 LIGHT_RANGE: dict[str, tuple[float, float, float, str]] = {
-    cell: (base, 0.2 * base, 1.0, _light_reason(base)) for cell, base in _LIGHT_BASE.items()
+    cell: (base, 0.0, 1.0, _light_reason(base)) for cell, base in _LIGHT_BASE.items()
 }
 
 #: The four-way count per swm id, asserted by tests/unit/test_variation_maps_dmc_control.py against

@@ -88,7 +88,7 @@
    "type": "Box",
    "reset": false,
    "shape": [1],
-   "low": 0.2,
+   "low": 0,
    "high": 1.8,
    "default": 1
   },

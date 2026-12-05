@@ -8,13 +8,13 @@ import numpy as np
 import torch
 
 from ...._execution.process import ProcessAdapter, process_worker
-from .manipulation import OGBManipulationAdapter, field
+from .manipulation import OGBManipulationAdapter, check_seed, field
 
 _worker = process_worker
 
 
-def _instances(family, reward_task_id, count, seed):
-    return OGBManipulationAdapter(family, count, seed=seed, reward_task_id=reward_task_id)
+def _instances(family, reward_task_id, config, count, seed):
+    return OGBManipulationAdapter(family, count, seed=seed, reward_task_id=reward_task_id, config=config)
 
 
 class OGBManipulationProcessAdapter(ProcessAdapter):
@@ -26,10 +26,12 @@ class OGBManipulationProcessAdapter(ProcessAdapter):
     name = "Cube/Scene"
     execution_mode = "DELEGATED_CPU"
 
-    def __init__(self, family, num_envs=1, device="cpu", seed=0, reward_task_id=None, *, processes=8, cpus=None):
+    def __init__(
+        self, family, num_envs=1, device="cpu", seed=0, reward_task_id=None, *, processes=8, cpus=None, config=None
+    ):
         if family not in ("Cube", "Scene") or type(num_envs) is not int or num_envs < 1:
             raise ValueError("Cube/Scene require a positive integer batch")
-        factory = partial(_instances, family, reward_task_id)
+        factory = partial(_instances, family, reward_task_id, config)
         super().__init__(factory, num_envs, device, seed, processes=processes, cpus=cpus)
 
     def _worker_target(self):
@@ -42,8 +44,7 @@ class OGBManipulationProcessAdapter(ProcessAdapter):
 
     def reset(self, seed=None, options=None):
         self._check_idle()
-        if seed is not None and (not isinstance(seed, (int, np.integer)) or seed < 0):
-            raise ValueError("seed must be a nonnegative integer or None")
+        check_seed(seed, self.num_envs)
         instances = self._metadata.envs[0].instance_options(options, self.num_envs)
         return self._reset(seed, [(instances[rows],) for rows in self._slices])
 

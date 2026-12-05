@@ -244,7 +244,7 @@ def test_rgb255_is_swm_quantisation():
 @needs_swm
 @pytest.mark.parametrize("cell", _gl(sorted(LIGHT_RANGE)))
 def test_light_intensity_lands_on_the_model(cell):
-    """swm writes intensity absolutely, ours scales the model's own diffuse: they agree over the reachable range."""
+    """swm writes intensity absolutely, ours scales the model's own diffuse: they agree over swm's whole range."""
     with _env(cell) as env:
         base, lo, hi, _ = LIGHT_RANGE[cell]
         pristine = np.asarray(type(env)._pristine()["light_diffuse"], np.float64)
@@ -254,12 +254,10 @@ def test_light_intensity_lands_on_the_model(cell):
             row = style_from_variation(env, {"light.intensity": np.float32([intensity])})
             got = np.clip(pristine * float(row[o]), 0.0, 1.0)
             assert np.allclose(got, intensity, atol=3e-7), f"{cell}: {got} != {intensity}"
-        # the declared dark-end gap: intensities below `lo` need a scale under the space's own minimum
+        # swm's whole range is reachable: intensity 0 is the space's own minimum scale
         scale_low = float(env.variation_space["light"]["diffuse_scale"].low[0])
         at_lo = style_from_variation(env, {"light.intensity": np.float32([lo])})
-        dark = style_from_variation(env, {"light.intensity": np.float32([lo / 2.0])})
-        assert float(at_lo[o]) == pytest.approx(scale_low, rel=1e-6), cell
-        assert float(dark[o]) < scale_low - 1e-6, f"{cell}: the declared dark-end gap does not exist"
+        assert lo == 0.0 and float(at_lo[o]) == scale_low == 0.0, cell
 
 
 #: Re-measuring ``dead_upstream`` drives the live swm wrapper through variation resets, each of which

@@ -15,6 +15,7 @@ from .continuation import CONTINUATION_BATCH, CONTINUATION_FIELDS, DMCContinuati
 from .first_family import FIRST_FAMILY_BATCH, FIRST_FAMILY_FIELDS, REACHER_FIELDS, FirstFamilyAdapter, ReacherAdapter
 from .goals import VARIANTS, aliased
 from .humanoid import HUMANOID_CONFIG, HUMANOID_FIELDS, DMCHumanoidAdapter, HumanoidBatch
+from .reacher_qpos import QPOS_BATCH, QPOS_FIELDS, ReacherQPosAdapter
 
 DMCAdapter = FirstFamilyAdapter | ReacherAdapter | DMCAlignedAdapter | DMCContinuationAdapter | DMCHumanoidAdapter
 FACTORIES: dict[str, Callable[..., DMCAdapter]] = {
@@ -23,6 +24,7 @@ FACTORIES: dict[str, Callable[..., DMCAdapter]] = {
     **{domain: partial(DMCContinuationAdapter, domain) for domain in CONTINUATION},
     "reacher": ReacherAdapter,
     "humanoid": DMCHumanoidAdapter,
+    "reacher-qpos_match": ReacherQPosAdapter,
 }
 _VARIANT_FACTORIES: dict[str, Callable[[str], Callable[..., DMCAdapter]]] = {
     "quadruped": lambda key: partial(DMCAlignedAdapter, key),
@@ -39,6 +41,7 @@ FIELDS = aliased(
         **ALIGNED_FIELDS,
         **CONTINUATION_FIELDS,
         "humanoid": HUMANOID_FIELDS,
+        "reacher-qpos_match": QPOS_FIELDS,
     }
 )
 ACTION_DIMS = aliased(
@@ -48,6 +51,7 @@ ACTION_DIMS = aliased(
         **{key: cfg["nu"] for key, cfg in ALIGNED.items()},
         **{key: cfg["nu"] for key, cfg in CONTINUATION.items()},
         "humanoid": HUMANOID_CONFIG["nu"],
+        "reacher-qpos_match": 2,
     }
 )
 #: Batch task per simulator key: rewards, observations and info for all environments at once.
@@ -55,6 +59,7 @@ BATCH_TASKS = {
     **FIRST_FAMILY_BATCH,
     **ALIGNED_BATCH,
     **CONTINUATION_BATCH,
+    **QPOS_BATCH,
     "humanoid": HumanoidBatch,
     "humanoid-stand": partial(HumanoidBatch, move_speed=0),
     "humanoid-run": partial(HumanoidBatch, move_speed=10),
@@ -90,6 +95,7 @@ ENVS_PER_THREAD: dict[str, int] = {
     "point_mass-easy": 36,
     "quadruped": 2,
     "reacher": 33,
+    "reacher-qpos_match": 33,
     "swimmer-swimmer6": 2,
     "walker": 2,
 }

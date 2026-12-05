@@ -52,8 +52,8 @@
    "type": "Box",
    "reset": false,
    "shape": [1],
-   "low": 0.1,
-   "high": 50,
+   "low": 1.75,
+   "high": 10.5,
    "default": 5
   },
   {

@@ -36,6 +36,7 @@ PARITY = (
     "DMCPointMassEasy",
     "DMCReacher",
     "DMCReacherEasy",
+    "DMCReacherQPosMatch",
 )
 CHEETAH_GOALS = (
     "DMCCheetahFlip",
@@ -89,6 +90,7 @@ WRITTEN_IN = {
     "DMCPointMassEasy": "point_mass",
     "DMCReacher": "reacher",
     "DMCReacherEasy": "reacher",
+    "DMCReacherQPosMatch": "reacher_qpos",
     "DMCCheetahRun": "cheetah",
     "DMCHopperHop": "hopper",
     "DMCHumanoidRun": "humanoid",
@@ -298,8 +300,12 @@ def test_render_of_state_checks_only_the_leaves_the_frame_reads(name):
                 env.render(bad)
 
 
-def test_reacher_registers_hard_as_dmcreacher_and_easy():
-    assert snv.list_envs(family="dmcontrol", domain="reacher") == ["DMCReacher", "DMCReacherEasy"]
+def test_reacher_registers_hard_easy_and_qpos_match():
+    assert snv.list_envs(family="dmcontrol", domain="reacher") == [
+        "DMCReacher",
+        "DMCReacherEasy",
+        "DMCReacherQPosMatch",
+    ]
     assert snv.info("DMCReacher")["id"] == "dmc-reacher"
     assert snv.info("DMCReacherEasy")["reference_id"] == "dm_control/reacher-easy"
     with pytest.raises(KeyError, match="unknown env"):

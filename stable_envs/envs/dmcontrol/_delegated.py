@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import zlib
 from functools import cached_property
 
+import numpy as np
 import torch
 from tensordict import TensorDict
 
@@ -118,11 +120,45 @@ class DelegatedSemantics:
 
     @property
     def reset_value_paths(self):
-        return frozenset(self.physics_variation_leaves)
+        """Every variation leaf: reset sets the physics and the appearance of each row."""
+        return frozenset(path for path, _, _ in self.variation_space.flat_layout())
 
     @property
     def reset_sample_paths(self):
-        return frozenset(self.physics_variation_leaves)
+        return self.reset_value_paths
+
+    def _reset_request(self, options):
+        """Resolve variation names: ``"all"`` names every leaf, and a group name, such as ``"agent"``, its leaves."""
+        names = (options or {}).get("variation")
+        if isinstance(names, (list, tuple)):
+            order = [path for path, _, _ in self.variation_space.flat_layout()]
+            groups = {path.split(".")[0] for path in order}
+            chosen = set(names)
+            if "all" in chosen:
+                leaves = tuple(order)
+            else:
+                leaves = tuple(path for path in order if path in chosen or path.split(".")[0] in chosen)
+            leaves += tuple(sorted(chosen - set(order) - groups - {"all"}, key=str))
+            options = {**options, "variation": leaves}
+        return super()._reset_request(options)
+
+    def _sample_variation_leaf(self, path: str, seed) -> np.ndarray:
+        """Sample ``path`` for each row from a stream of the row's seed and the path.
+
+        Each leaf has its own stream, so the leaves that one reset samples are independent.
+        """
+        if seed is None:
+            return super()._sample_variation_leaf(path, seed)
+        node = self.variation_space._walk(path)
+        tag = zlib.crc32(path.encode())
+        rows = []
+        for instance in range(self.B):
+            rng = np.random.default_rng((*self._variation_entropy(seed, instance), tag))
+            if hasattr(node, "low"):
+                rows.append(node.batch_sample(1, rng).reshape(-1))
+            else:
+                rows.append(np.asarray([rng.integers(0, int(node.n))]) + int(getattr(node, "start", 0)))
+        return np.stack(rows)
 
     def _fields(self):
         return {key if isinstance(key, tuple) else (key,): spec for key, spec in self._resume_fields.items()}
@@ -266,7 +302,30 @@ class DelegatedSemantics:
         moved = host_step(self._simulator, actions, move)
         return None if moved is None else moved[0]
 
+    def source_info(self, state):
+        """Return dm_control's observation dict and the info of each batch row of ``state``.
+
+        The keys are those of the task's ``get_observation``, such as ``"position"`` and ``"velocity"``, and of the
+        info of a step: ``qpos``, ``qvel`` and ``score``, the summed reward over 1000, and ``success`` with the task's
+        other info keys where the step gives them. A key of both dicts has the same value in both. The values come
+        from the State's positions, velocities, episode model entries and physics variation, forwarded as
+        dm_control's reset forwards them. The acceleration sensors (``touch``, ``imu`` and ``force_torque``) are
+        those of that forward pass: after a step, dm_control gives the values of the start of the last physics
+        substep, which the ``observation`` output of ``step`` has.
+        """
+        self._check_open("source_info")
+        self._validate_state(state)
+        probe = self.__dict__.get("_source_info")
+        if probe is None:
+            from .simulation.info import SourceInfo
+
+            probe = self.__dict__["_source_info"] = SourceInfo(self._simulator_key())
+        return probe.compute(state, self.device)
+
     def _close(self):
         if hasattr(self, "_simulator"):
             self._simulator.close()
+        probe = self.__dict__.pop("_source_info", None)
+        if probe is not None:
+            probe.close()
         super()._close()

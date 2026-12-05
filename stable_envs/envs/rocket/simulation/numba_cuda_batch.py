@@ -230,14 +230,21 @@ class RocketCudaAdapter(RocketNumbaAdapter):
         inputs[0].copy_(actions)
         inputs[1].copy_(active)
         graph.replay()
-        reward, terminated, truncated, complete = outputs
+        reward, terminated, truncated, complete, out_of_bounds, fatal_collision = outputs
         reward, success = reward.clone(), complete.clone()
         if not everyone and self._last_d is not None:
             # Inactive environments repeat their last outputs.
             reward = torch.where(active, reward, self._last_d[0])
             success = torch.where(active, success, self._last_d[1])
         self._last_d = (reward, success)
-        outputs = dict(reward=reward, success=success, terminated=terminated.clone(), truncated=truncated.clone())
+        outputs = dict(
+            reward=reward,
+            success=success,
+            out_of_bounds=out_of_bounds.clone(),
+            fatal_collision=fatal_collision.clone(),
+            terminated=terminated.clone(),
+            truncated=truncated.clone(),
+        )
         if capture_state:
             outputs["state"] = self.get_state()
         return TensorDict._new_unsafe(outputs, batch_size=torch.Size([self.num_envs]), device=self.device)
@@ -253,6 +260,7 @@ class RocketCudaAdapter(RocketNumbaAdapter):
             max_displacement=env.max_displacement,
             max_steps=env.max_steps,
             sparse_reward=env.sparse_reward,
+            aviary_steps=env.env_step_ratio,
         )
         arrays = [
             cuda.as_cuda_array(value)
@@ -272,7 +280,7 @@ class RocketCudaAdapter(RocketNumbaAdapter):
             torch.logical_and(active, ~(state["termination"] | state["truncation"]), out=stepped)
             reward, terminated, truncated, info = cuda_physics.step(state, actions, None, active, **task)
             _after_step[blocks, cuda_physics.THREADS_PER_BLOCK, cuda_physics._stream(device)](*arrays, physics.DT)
-            return reward, terminated, truncated, info["env_complete"]
+            return reward, terminated, truncated, info["env_complete"], info["out_of_bounds"], info["fatal_collision"]
 
         graph, outputs = cuda_physics._capture(device, run)
         # The graph writes ``stepped``, so the tuple keeps it alive with the inputs.

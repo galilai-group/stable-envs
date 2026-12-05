@@ -112,6 +112,7 @@ ORIGINAL_GATES: dict[str, str] = {
         ),
         _DMC_SUITE,
     ),
+    "DMCReacherQPosMatch": "tests/unit/test_dmc_reacher_qpos.py::test_episodes_end_where_the_source_ends_them",
     **{
         f"Fetch{task}": "tests/integration/test_fetch_source.py::test_default_episode_matches_gymnasium_robotics"
         for task in ("Reach", "Push", "Slide", "PickAndPlace")

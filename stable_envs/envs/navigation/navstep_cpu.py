@@ -13,7 +13,7 @@ import math
 import numpy as np
 from numba import njit
 
-from .envs import BORDER, DOOR_MARGIN, GRID_N, IMG, MAX_DOOR, WALL_CENTER, WALL_PUSHBACK
+from .envs import BORDER, DOOR_MARGIN, IMG, MAX_DOOR, WALL_CENTER, WALL_PUSHBACK
 
 TWO_ROOM = 0
 PIECEWISE = 1
@@ -93,19 +93,21 @@ def _two_room(px, py, ax, ay, row, cols):
 
 
 @njit(cache=True, inline="always")
-def _zone_index(p):
-    v = np.trunc((_F64(p) - _LOW) / _PLAY * GRID_N)
+def _zone_index(p, grid):
+    v = np.trunc((_F64(p) - _LOW) / _PLAY * grid)
     # Torch converts NaN and out-of-range values to the lowest int64, which the clamp maps to zone 0.
     if not (v > -9.2e18 and v < 9.2e18) or v < 0:
         return 0
-    if v > GRID_N - 1:
-        return GRID_N - 1
+    if v > grid - 1:
+        return grid - 1
     return np.int64(v)
 
 
 @njit(cache=True)
 def _piecewise(px, py, ax, ay, row, cols):
-    zone = _zone_index(py) * GRID_N + _zone_index(px)
+    # ``cols`` holds the speed, the radius, then one bias per zone of a square grid.
+    grid = np.int64(np.sqrt(cols.shape[0] - 2) + 0.5)
+    zone = _zone_index(py, grid) * grid + _zone_index(px, grid)
     nx, ny = _move(px, py, ax, ay, row[cols[0]])
     bias = cols[2 + zone]
     nx = _F32(_F64(nx) + _F64(row[bias]))

@@ -751,13 +751,14 @@ def _agent_step(
     pad_contact, reward, step_count, termination, truncation, out_of_bounds, fatal_collision, env_complete,
     start_pos, start_orn,
     actions, noise, rng, draw, noise_used, verts, crel, ceiling, max_displacement, max_steps, sparse_reward,
+    aviary_steps,
 ):  # fmt: skip
-    """``RocketBaseEnv.step`` of environment ``b``: three aviary steps, ``compute_state`` and the task after each."""
+    """``RocketBaseEnv.step`` of environment ``b``: aviary steps, each with ``compute_state`` and the task."""
     for i in range(7):
         action[b, i] = actions[b, i]
     r = 0.0
     used = 0
-    for a in range(AVIARY_STEPS_PER_AGENT_STEP):
+    for a in range(aviary_steps):
         if termination[b] or truncation[b]:
             break
         pad, ground = _aviary_step(
@@ -876,6 +877,7 @@ def _step_kernel(
     pad_contact, reward, step_count, termination, truncation, out_of_bounds, fatal_collision, env_complete,
     start_pos, start_orn,
     actions, noise, rng, draw, active, noise_used, verts, crel, ceiling, max_displacement, max_steps, sparse_reward,
+    aviary_steps,
 ):  # fmt: skip
     for b in prange(pos.shape[0]):
         if active[b]:
@@ -888,7 +890,7 @@ def _step_kernel(
                 pad_contact, reward, step_count, termination, truncation, out_of_bounds, fatal_collision, env_complete,
                 start_pos, start_orn,
                 actions, noise, rng, draw, noise_used, verts, crel[b], ceiling, max_displacement, max_steps,
-                sparse_reward,
+                sparse_reward, aviary_steps,
             )  # fmt: skip
 
 
@@ -1116,10 +1118,14 @@ def step(
     max_displacement: float = 200.0,
     max_steps: int = 1200,
     sparse_reward: bool = False,
+    aviary_steps: int = AVIARY_STEPS_PER_AGENT_STEP,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, np.ndarray]]:
-    """One agent step (3 aviary steps, 6 substeps) of the ``active`` environments, in place on ``state``.
+    """One agent step of the ``active`` environments, in place on ``state``: ``aviary_steps`` aviary steps.
 
-    ``actions`` is ``(B, 7)`` float64 and already valid; ``noise`` is ``(B, NOISE_PER_STEP)`` standard-normal draws
+    ``aviary_steps`` is PyFlyt's ``env_step_ratio``, ``120 / agent_hz``: 3 at the registered 40 Hz. An aviary step
+    is 2 substeps.
+
+    ``actions`` is ``(B, 7)`` float64 and already valid; ``noise`` is ``(B, 2 * aviary_steps)`` standard-normal draws
     in the order the source draws them, or None to draw them from the ``rng`` field as the source draws them from
     its ``np_random``. An episode that ends after an aviary step skips the rest of the step, as the source does,
     and uses fewer draws: ``info["noise_used"]`` counts them. An environment that had already
@@ -1133,11 +1139,11 @@ def step(
     active = np.ascontiguousarray(active, dtype=np.bool_)
     if actions.shape != (num_envs, 7) or active.shape != (num_envs,):
         raise ValueError("Rocket step expects actions (B, 7) and active (B,)")
-    noise, rng, draw = _noise(state, noise, (num_envs, NOISE_PER_STEP), "step")
+    noise, rng, draw = _noise(state, noise, (num_envs, SUBSTEPS_PER_AVIARY_STEP * int(aviary_steps)), "step")
     noise_used = np.zeros(num_envs, np.int64)
     _step_kernel(
         *_args(state), actions, noise, rng, draw, active, noise_used, HULL_VERTICES, _scratch(num_envs),
-        float(ceiling), float(max_displacement), int(max_steps), bool(sparse_reward),
+        float(ceiling), float(max_displacement), int(max_steps), bool(sparse_reward), int(aviary_steps),
     )  # fmt: skip
     info = {
         "out_of_bounds": state["out_of_bounds"].copy(),

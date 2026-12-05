@@ -17,14 +17,14 @@ from ..._execution.protocol import StepPipeline, step_pipeline
 configure_mujoco_gl()
 
 from ...env import Env
-from ...registry import register
+from ...registry import refuse, register
 from ...render import _resources as _RES
 from ...render import raycast3d as R3
 from ...render.primitives import dot3
 from ...spaces import Box, Dict, Discrete
 from .simulation.execution import make_maze_adapter, maze_backend
-from .simulation.maze import BODIES, PHYSICS, group_path, maze_schema
-from .simulation.tasks import task_ids
+from .simulation.maze import BODIES, PHYSICS, TASK_DEFAULTS, group_path, maze_schema, reset_seeds
+from .simulation.tasks import maze_task_cells, task_ids
 
 # Shading totals fitted on point-agent interiors, not baked floor pixels.
 SHADE_AMBIENT, SHADE_DIFFUSE, SHADE_SPECULAR, SHADE_EXPONENT = 0.078438, 1.416189, 0.230554, 45.0
@@ -65,6 +65,11 @@ BODY_STATE = {
     "ant": _FREE + _ANT_JOINTS,
     "humanoid": _FREE + _HUMANOID_JOINTS,
 }
+
+#: The evaluation tasks of every OGBench maze in ``CELLS``.
+MAZE_TASKS = 5
+#: The values of OGBench's ``ob_type``.
+OB_TYPES = ("pixels", "states")
 
 #: the 25 release cells: (loco, maze, dataset). Only (loco, maze) reaches the renderer.
 CELLS = (
@@ -111,6 +116,7 @@ class _Scene:
         "prims_base",
         "passes",
         "goal",
+        "track",
     )
 
 
@@ -263,8 +269,11 @@ class _LightPasses:
         pss = np.array([_spec_shin(m, g) for g in agent_ids])
         self.prim_ms, self.prim_shin = f(pss[:, 0]), f(pss[:, 1])
         self._arrays = None
+        #: Whether the light stays at the height of ``spot["offset"]``; otherwise each row's light sets its window.
+        self.fixed_height = True
 
     def light_pos(self, xy: torch.Tensor) -> torch.Tensor:
+        """The tracking light's position over a point body at ``xy``."""
         lp = torch.zeros(xy.shape[0], 3, device=xy.device, dtype=torch.float32)
         lp[:, :2] = xy
         return lp + self.spot["offset"]
@@ -356,7 +365,8 @@ class _LightPasses:
         cut = self.spot["cutoff"]
         if cut >= 89.0:
             return None
-        reach = (float(self.spot["offset"][2]) - zlo) * float(np.tan(np.deg2rad(cut))) + 1.0
+        top = float(self.spot["offset"][2]) if self.fixed_height else float(lpos[:, 2].max())
+        reach = (top - zlo) * float(np.tan(np.deg2rad(cut))) + 1.0
         corners = []
         for sx in (-reach, reach):
             for sy in (-reach, reach):
@@ -755,6 +765,12 @@ def _checker_masks(loco: str):
     return texel_slots(mujoco.MjModel.from_xml_path(asset), "grid", CHECKER_RGB)["masks"]
 
 
+def _check_ob_type(ob_type):
+    if ob_type not in OB_TYPES:
+        raise ValueError(f"ob_type must be one of {OB_TYPES}, got {ob_type!r}")
+    return ob_type
+
+
 class OGBenchMaze(Env):
     """Render OGBench maze bodies over cached source backgrounds.
 
@@ -765,6 +781,8 @@ class OGBenchMaze(Env):
 
     LOCO: str = ""
     MAZE: str = ""
+    #: The scene that ``render`` draws by default: OGBench's ``ob_type``.
+    ob_type: str = "pixels"
     default_size = 224
     # Approximate source four-sample edges by casting at double resolution.
     default_supersample = 2
@@ -786,11 +804,21 @@ class OGBenchMaze(Env):
         device: str = "cuda",
         backend: str = "auto",
         seed: int = 0,
+        *,
+        ob_type: str | None = None,
     ):
-        """Derive render layout from the body and check it against the compiled model."""
+        """Derive render layout from the body and check it against the compiled model.
+
+        ``ob_type`` selects the scene of OGBench's ``ob_type``: ``"pixels"`` draws the pixel-observation scene, with
+        gray walls and no goal, and ``"states"`` the state-observation scene, with the checker floor, white walls,
+        the tracking light and the goal disc. None selects the class default. The step's ``observation`` is the
+        state observation in both cases.
+        """
+        if ob_type is not None:
+            self.ob_type = _check_ob_type(ob_type)
         self.state_dim = len(BODY_STATE[self.LOCO])
         self.state_names = BODY_STATE[self.LOCO]
-        if getattr(self, "RENDER_OB_TYPE", "pixels") == "states":
+        if self.ob_type == "states":
             self.state_dim += 3
             self.state_names = (*self.state_names, "goal_x", "goal_y", "goal_z")
         self.state_layout = self.STATE_LAYOUT[self.LOCO]
@@ -855,7 +883,7 @@ class OGBenchMaze(Env):
         """
         agent_rgb = [0.7, 0.5, 0.3]
         # Pixel observations recolor the XML's white walls; state observations keep them.
-        wall_rgb = [1.0, 1.0, 1.0] if getattr(self, "RENDER_OB_TYPE", "pixels") == "states" else [0.6, 0.6, 0.6]
+        wall_rgb = [1.0, 1.0, 1.0] if getattr(self, "ob_type", "pixels") == "states" else [0.6, 0.6, 0.6]
         return Dict(
             {
                 "agent": Dict(
@@ -915,7 +943,7 @@ class OGBenchMaze(Env):
         return (
             self.LOCO,
             self.MAZE,
-            getattr(self, "RENDER_OB_TYPE", "pixels"),
+            self.ob_type,
             int(size),
             tuple(np.round(self._var(variation, "floor.tint"), 6)),
             tuple(np.round(self._var(variation, "walls.color"), 6)),
@@ -930,9 +958,7 @@ class OGBenchMaze(Env):
     def _checker_shown(self, variation) -> bool:
         if int(self._var(variation, "rendering.decolor_floor")[0]):
             return False
-        return getattr(self, "RENDER_OB_TYPE", "pixels") == "states" or not int(
-            self._var(variation, "floor.pixel_encoding")[0]
-        )
+        return self.ob_type == "states" or not int(self._var(variation, "floor.pixel_encoding")[0])
 
     def _floor_key(self, variation):
         """Checker bytes when the checker is drawn, so equal textures share a plate."""
@@ -956,7 +982,7 @@ class OGBenchMaze(Env):
         """
         import mujoco
 
-        env, u, pr = _scene_env(self.LOCO, self.MAZE, size, getattr(self, "RENDER_OB_TYPE", "pixels"))
+        env, u, pr = _scene_env(self.LOCO, self.MAZE, size, self.ob_type)
         m, d = u.model, u.data
         attr = "tex_rgb" if hasattr(m, "tex_rgb") else "tex_data"
 
@@ -1082,7 +1108,7 @@ class OGBenchMaze(Env):
             specular=np.array(_NOMINAL["spec"][:L]) * ks,
             exponent=SHADE_EXPONENT,
         )
-        if getattr(self, "RENDER_OB_TYPE", "pixels") == "states":
+        if self.ob_type == "states":
             sc.lights = R3.Lights(
                 dirs=dirs,
                 ambient=np.array([np.mean(r.scene.lights[i].ambient) for i in range(L)]),
@@ -1091,12 +1117,12 @@ class OGBenchMaze(Env):
                 exponent=float(m.mat_shininess[selfmat]) * 128,
             )
         sc.goal = None
-        if getattr(self, "RENDER_OB_TYPE", "pixels") == "states" and len(agent) > 1:
+        if self.ob_type == "states" and len(agent) > 1:
             target = agent.index(m.geom("target").id)
             sc.goal = ([target], [i for i in range(len(agent)) if i != target])
         sc.passes = None
         if track:
-            assert len(track) == 1 and self.LOCO == "point", "a tracking light is modelled for the point body only"
+            assert len(track) == 1, "one tracking light is modelled"
             f = lambda x: torch.as_tensor(np.asarray(x), device=self.device, dtype=torch.float32)[None]  # noqa: E731
             o, ray = R3.cached_rays(camera, size, size, self.device)
             t, nrm, which = R3.cast_nearest(
@@ -1111,6 +1137,9 @@ class OGBenchMaze(Env):
             sc.passes = _LightPasses(
                 r.scene, m, d, track[0], static, (hit, nrm[0], which[0], t < R3.INF / 2), albedo, agent, self.device
             )
+            # The light follows the centre of mass, which a legged body moves in height as well.
+            sc.passes.fixed_height = self.LOCO == "point"
+            sc.track = track[0]
         return sc
 
     @staticmethod
@@ -1145,15 +1174,16 @@ class OGBenchMaze(Env):
             pos = torch.zeros(B, P, 3, device=self.device)
             pos[:, :, :2] = states[:, None, :2]
             pos = pos + off.unsqueeze(0)
-            if getattr(self, "RENDER_OB_TYPE", "pixels") == "states":
+            if self.ob_type == "states":
                 target = sc.model.geom("target").id
                 pos[:, sc.agent_ids.index(target), :] = states[:, 2:5]
             eye = torch.eye(3, device=self.device).view(1, 1, 3, 3).expand(B, P, 3, 3)
             return pos, eye.contiguous()
-        q = states.detach().cpu().numpy().astype(np.float64)
+        m, d = sc.model, sc.data
+        rows = states.detach().cpu().numpy().astype(np.float64)
+        q = rows[:, : m.nq]
         xp = np.empty((B, P, 3))
         xm = np.empty((B, P, 9))
-        m, d = sc.model, sc.data
         ids = np.asarray(sc.agent_ids, np.intp)
         gp, gm, qpos = d.geom_xpos, d.geom_xmat, d.qpos
         take = np.take
@@ -1162,10 +1192,30 @@ class OGBenchMaze(Env):
             mujoco.mj_kinematics(m, d)
             take(gp, ids, axis=0, out=xp[i])
             take(gm, ids, axis=0, out=xm[i])
+        if self.ob_type == "states":
+            # The goal disc is a world geom that the State places, not the model.
+            xp[:, sc.agent_ids.index(m.geom("target").id)] = rows[:, m.nq : m.nq + 3]
         return (
             torch.tensor(xp, device=self.device, dtype=torch.float32),
             torch.tensor(xm.reshape(B, P, 3, 3), device=self.device, dtype=torch.float32),
         )
+
+    def _light_pos(self, states: torch.Tensor, sc: _Scene) -> torch.Tensor:
+        """Each row's tracking-light position: the point body's offset from ``xy``, or MuJoCo's for a legged body."""
+        if self.LOCO == "point":
+            return sc.passes.light_pos(states[:, :2])
+        import mujoco
+
+        m, d = sc.model, sc.data
+        q = states.detach().cpu().numpy().astype(np.float64)[:, : m.nq]
+        out = np.empty((len(q), 3))
+        for i in range(len(q)):
+            d.qpos[:] = q[i]
+            mujoco.mj_kinematics(m, d)
+            mujoco.mj_comPos(m, d)
+            mujoco.mj_camlight(m, d)
+            out[i] = d.light_xpos[sc.track]
+        return torch.tensor(out, device=self.device, dtype=torch.float32)
 
     @torch.no_grad()
     def _render(
@@ -1220,7 +1270,7 @@ class OGBenchMaze(Env):
                 sc.passes.plates_cpu(
                     sc.plate,
                     sc.cam,
-                    sc.passes.light_pos(s[every][:, :2]),
+                    self._light_pos(s[every], sc),
                     self._agent(sc, scale, xpos, xmat),
                     rows,
                     plates,
@@ -1234,7 +1284,7 @@ class OGBenchMaze(Env):
                     plate, shader, agent, lpos = sc.plate, None, None, None
                     if sc.passes is not None:
                         agent = self._agent(sc, scale, xpos, xmat)
-                        lpos = sc.passes.light_pos(s[sub][:, :2])
+                        lpos = self._light_pos(s[sub], sc)
                         if plates is None:
                             plate = sc.passes.plates(sc.plate, sc.cam, lpos, agent)
                         else:
@@ -1361,7 +1411,7 @@ class OGBenchMaze(Env):
             q[:, 6] = sw
             q[:, 3:7] /= np.linalg.norm(q[:, 3:7], axis=1, keepdims=True)
             q[:, 7:] = q[:, 7:] + rng.uniform(-0.35, 0.35, (batch, sc.model.nq - 7))
-        if getattr(self, "RENDER_OB_TYPE", "pixels") == "states":
+        if self.ob_type == "states":
             goals = np.tile(sc.model.geom("target").pos, (batch, 1))
             goal_cells = cells[rng.integers(0, len(cells), batch)]
             goals[:, 0] = goal_cells[:, 1] * sc.maze_unit - sc.offset[0]
@@ -1370,13 +1420,14 @@ class OGBenchMaze(Env):
         return q.astype(np.float32)
 
     @classmethod
-    def reference_env(cls, size: int = 224):
+    def reference_env(cls, size: int = 224, ob_type: str | None = None):
         """Construct an independent source environment for reference comparisons.
 
-        A pixel scene shows the XML checker floor, which is the default ``floor.pixel_encoding=0``
-        and what stable-worldmodel's first reset draws. Keep its GL context alive while other renderers are in use.
+        ``ob_type`` selects the source scene; None selects the class default. A pixel scene shows the XML checker
+        floor, which is the default ``floor.pixel_encoding=0``. Keep its GL context alive while other renderers are
+        in use.
         """
-        ob_type = getattr(cls, "RENDER_OB_TYPE", "pixels")
+        ob_type = cls.ob_type if ob_type is None else _check_ob_type(ob_type)
         env = _build_reference(cls.LOCO, cls.MAZE, size, ob_type)
         if ob_type == "pixels":
             _upload_xml_checker(env, cls.LOCO)
@@ -1386,12 +1437,12 @@ class OGBenchMaze(Env):
     def reference_render(cls, env, states) -> np.ndarray:
         """Restore qpos and, in state-observation mode, the goal before source rendering."""
         u = env.unwrapped
-        nv = u.model.nv
+        nq, nv = u.model.nq, u.model.nv
         out = []
         for st in np.asarray(states, np.float64):
-            if getattr(cls, "RENDER_OB_TYPE", "pixels") == "states":
-                u.model.geom("target").pos[:] = st[2:5]
-                st = st[:2]
+            if u._ob_type == "states":
+                u.model.geom("target").pos[:] = st[nq : nq + 3]
+                st = st[:nq]
             u.set_state(st, np.zeros(nv))
             out.append(u.render().copy())
         return np.stack(out)
@@ -1410,22 +1461,50 @@ class MazeSemantics:
     _step_outputs_owned = True
     simulation_backends = ("native", "mjwarp")
     state_solver_caches = ("simulator/warmstart",)
-    extra_reset_options = ("task_id",)
+    extra_reset_options = ("task_id", "task_info")
+    row_seeds = True
+    # A row seed also seeds the row's copy of NumPy's legacy RNG, which takes 32-bit seeds.
+    row_seed_limit = 2**32
+    _info_data = None
 
-    def __init__(self, *args, simulation_backend="auto", **kwargs):
+    def __init__(
+        self,
+        *args,
+        simulation_backend="auto",
+        terminate_at_goal=True,
+        success_timing="post",
+        add_noise_to_goal=True,
+        reward_task_id=None,
+        **kwargs,
+    ):
         """Select physics at construction; outputs are on ``device``.
 
         ``"auto"`` steps on ``mujoco.batch``, which equals the source bit for bit, on every device. On CUDA, one copy
         moves its results to the device. ``"mjwarp"`` steps on MuJoCo Warp (float32). ``"native"`` and ``"mjwarp"``
         select explicitly.
+
+        The task arguments are those of OGBench's ``MazeEnv``. ``terminate_at_goal`` sets ``terminated`` when the
+        agent reaches the goal. ``success_timing`` computes the success, the reward and ``terminated`` before
+        (``"pre"``) or after (``"post"``) the action. ``add_noise_to_goal`` adds OGBench's noise to the goal of a
+        task. ``reward_task_id`` selects OGBench's single-task mode: every reset starts that task (0 selects task
+        1), the reset options ``task_id`` and ``task_info`` have no effect, and the reward is 0 at the goal and -1
+        elsewhere. OGBench's single-task datasets use ``add_noise_to_goal=False`` and ``success_timing="pre"``.
         """
+        task = _task_arguments(terminate_at_goal, success_timing, add_noise_to_goal, reward_task_id)
         # Select before the scene and its OpenGL contexts exist, so a refused backend leaves nothing to release.
         device = Env.resolve_device(kwargs.get("device", args[3] if len(args) > 3 else "cuda"))
         backend = maze_backend(device, simulation_backend)
         super().__init__(*args, **kwargs)
         self.simulation_backend = backend
+        self.task_arguments = task
         self._simulator = make_maze_adapter(
-            self.B, self.device, self._seed, loco=self.LOCO, maze=self.MAZE, simulation_backend=self.simulation_backend
+            self.B,
+            self.device,
+            self._seed,
+            loco=self.LOCO,
+            maze=self.MAZE,
+            simulation_backend=self.simulation_backend,
+            task=task,
         )
         self.execution_mode = getattr(self._simulator, "execution_mode", "DELEGATED_CPU")
         # mujoco.batch steps on threads of its own.
@@ -1439,7 +1518,7 @@ class MazeSemantics:
         return BODIES[self.LOCO][0]
 
     def _draws_goal(self):
-        return getattr(self, "RENDER_OB_TYPE", "pixels") == "states"
+        return self.ob_type == "states"
 
     @property
     def _schema(self):
@@ -1504,19 +1583,79 @@ class MazeSemantics:
         return self._schema.spec(self.device)
 
     def _reset(self, seed=None, options=None):
-        """Reset every environment; ``options["task_id"]`` starts the OGBench evaluation tasks.
+        """Reset every environment; ``options["task_id"]`` and ``options["task_info"]`` select the task.
 
         ``task_id`` is one task in ``1..5`` for every environment, or one per environment. As in OGBench, the start
-        and the goal come from the cells of that task, with the noise that OGBench adds.
+        and the goal come from the cells of that task, with the noise that OGBench adds. ``task_info`` gives the
+        cells directly, as OGBench's option of that name: ``{"init_ij": (i, j), "goal_ij": (i, j)}`` for every
+        environment, the same mapping with ``(num_envs, 2)`` cells, or one mapping per environment. Its
+        environments get ``task.id`` 0. ``task_id`` takes precedence over ``task_info``, as in OGBench.
         """
-        task_ids = self._task_ids(options)
+        ids, cells = self._task_request(options)
+        reset_seeds(seed, self.B)
         self.draw_reset_values(seed, options)
-        return self._simulator.reset(seed, task_ids=task_ids)
+        return self._simulator.reset(seed, task_ids=ids, task_cells=cells)
 
-    def _task_ids(self, options):
-        if not options or "task_id" not in options:
-            return None
-        return task_ids(options["task_id"], self.B, self._simulator.task.num_tasks)
+    def _task_request(self, options):
+        """The ``task_id`` and ``task_info`` reset options as per-environment arrays, or None."""
+        options = options or {}
+        ids = task_ids(options["task_id"], self.B, self._simulator.task.num_tasks) if "task_id" in options else None
+        cells = maze_task_cells(options["task_info"], self.B) if "task_info" in options else None
+        return ids, cells
+
+    def source_info(self, state):
+        """Return OGBench's maze info for each batch row of ``state``, computed from the State.
+
+        The keys are ``"observation"`` (OGBench's state observation, ``get_ob``), ``"xy"``, ``"qpos"``, ``"qvel"``
+        and ``"success"`` (1.0 when ``xy`` is within the goal tolerance of the goal, else 0.0). OGBench returns
+        ``xy``, ``qpos``, ``qvel`` and ``success`` from ``step`` only. The values are those of the State: after a
+        teleport, the step outputs hold the position before the teleport, and with ``success_timing="pre"`` the
+        step's ``success`` is that of the State before the step. ``prev_qpos`` and ``prev_qvel`` are not in a
+        State and are not included.
+        """
+        from .simulation.maze_batch import humanoid_observation, norm_within
+
+        self._check_open("source_info")
+        self._validate_state(state)
+        names = [name for name, _ in BODIES[self.LOCO][0] + BODIES[self.LOCO][1]]
+        v = self._schema.views(state.cpu(), [*names, "task/goal_pos"], numpy=True)
+        qpos = np.concatenate([v[name] for name, _ in BODIES[self.LOCO][0]], 1).astype(np.float64)
+        qvel = np.concatenate([v[name] for name, _ in BODIES[self.LOCO][1]], 1).astype(np.float64)
+        task = self._simulator.task
+        if self.LOCO == "point":
+            observation = qpos
+        elif self.LOCO == "ant":
+            observation = np.concatenate([qpos, qvel], 1)
+        else:
+            observation = humanoid_observation(qpos, qvel, *self._humanoid_kinematics(task.model, qpos, qvel))
+        success = norm_within(qpos[:, :2] - v["task/goal_pos"][:, :2], task.goal_tol)
+        values = {
+            "observation": observation,
+            "xy": qpos[:, :2],
+            "qpos": qpos,
+            "qvel": qvel,
+            "success": np.where(success, 1.0, 0.0),
+        }
+        return TensorDict(
+            {key: torch.from_numpy(np.ascontiguousarray(value)) for key, value in values.items()},
+            [len(qpos)],
+        ).to(self.device)
+
+    def _humanoid_kinematics(self, model, qpos, qvel):
+        """``(xpos, xmat, sensordata)`` rows of the position and velocity stages, as after OGBench's ``mj_step1``."""
+        import mujoco
+
+        if self._info_data is None:
+            self._info_data = mujoco.MjData(model)
+        d = self._info_data
+        n = len(qpos)
+        xpos, xmat = np.empty((n, model.nbody, 3)), np.empty((n, model.nbody, 9))
+        sensordata = np.empty((n, model.nsensordata))
+        for i in range(n):
+            d.qpos[:], d.qvel[:] = qpos[i], qvel[i]
+            mujoco.mj_step1(model, d)
+            xpos[i], xmat[i], sensordata[i] = d.xpos, d.xmat, d.sensordata
+        return xpos, xmat, sensordata
 
     def get_state(self):
         self._check_open("get_state")
@@ -1561,10 +1700,33 @@ class MazeSemantics:
                 release_scene_envs()
 
 
-class _StatesScene:
-    """Render the state-observation scene: checker floor, white walls and the goal disc."""
+def _task_arguments(terminate_at_goal, success_timing, add_noise_to_goal, reward_task_id):
+    """Check OGBench's ``MazeEnv`` task arguments and return them as a dict (see ``TASK_DEFAULTS``)."""
+    for name, value in (("terminate_at_goal", terminate_at_goal), ("add_noise_to_goal", add_noise_to_goal)):
+        if not isinstance(value, (bool, np.bool_)):
+            raise ValueError(f"{name} must be a bool, got {value!r}")
+    if success_timing not in ("pre", "post"):
+        raise ValueError(f"success_timing must be 'pre' or 'post', got {success_timing!r}")
+    if reward_task_id is not None and (
+        isinstance(reward_task_id, (bool, np.bool_))
+        or not isinstance(reward_task_id, (int, np.integer))
+        or not 0 <= reward_task_id <= MAZE_TASKS
+    ):
+        raise ValueError(f"reward_task_id must be None or an int in 0..{MAZE_TASKS}, got {reward_task_id!r}")
+    task = {
+        "terminate_at_goal": bool(terminate_at_goal),
+        "success_timing": success_timing,
+        "add_noise_to_goal": bool(add_noise_to_goal),
+        "reward_task_id": None if reward_task_id is None else int(reward_task_id),
+    }
+    assert task.keys() == TASK_DEFAULTS.keys()
+    return task
 
-    RENDER_OB_TYPE = "states"
+
+class _StatesScene:
+    """Render the state-observation scene by default: checker floor, white walls and the goal disc."""
+
+    ob_type = "states"
 
 
 #: ``__module__`` is pinned to the package so ``stable_envs.envs.ogbench.<Cell>`` resolves.
@@ -1614,3 +1776,12 @@ def _make_classes():
 #: ``{name: class}`` for every registered cell this module declares; the package ``__init__`` re-exports them.
 CELL_CLASSES = _make_classes()
 globals().update(CELL_CLASSES)
+
+refuse(
+    r"(Point|Ant|Humanoid)MazeArena[A-Za-z]*",
+    "stable-envs does not have OGBench's arena maze (maze_type='arena') yet.",
+)
+refuse(
+    r"AntSoccer[A-Za-z]*",
+    "stable-envs does not have OGBench's ball maze (maze_env_type='ball', the antsoccer tasks) yet.",
+)

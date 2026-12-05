@@ -61,8 +61,10 @@ def test_routing():
         make("PyFlytRocketLanding", num_envs=1, simulation_backend="numba_cuda")
     with pytest.raises(ValueError, match="simulation_backend"):
         make("PyFlytRocketLanding", num_envs=1, simulation_backend="bullet")
+    with make("PyFlytRocketLanding", num_envs=1, simulator_config={"agent_hz": 20}) as env:
+        assert env.simulation_backend == "numba" and env._simulator.template.env.env_step_ratio == 6
     with pytest.raises(ValueError, match="agent_hz"):
-        make("PyFlytRocketLanding", num_envs=1, simulator_config={"agent_hz": 20})
+        make("PyFlytRocketLanding", num_envs=1, simulator_config={"agent_hz": 7})
 
 
 def test_auto_steps_on_the_cpu_kernel_where_numba_cuda_cannot_compile(monkeypatch):
