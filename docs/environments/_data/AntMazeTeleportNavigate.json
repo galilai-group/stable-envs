@@ -24,7 +24,7 @@
   {
    "key": "maze",
    "leaves": 5,
-   "numel": 709,
+   "numel": 738,
    "dtypes": ["bool", "float64", "int64", "uint8"]
   }
  ],

@@ -164,7 +164,7 @@ Closing releases only what that environment owns. Rendering contexts that severa
 | DM Control classes | dm_control's observation keys of the task, such as `position`, `velocity` and `to_target`, and the info of a step: `qpos`, `qvel`, `score`, and `success` with the other info keys of the task where `step` gives them. The acceleration sensors (`touch`, `imu` and `force_torque`) are the values at the positions and velocities of the state, as dm_control computes them after a reset. The Reacher classes also have `finger_position`, the x and y of the finger geom. |
 | `PushT`, `PushTDiscrete` | The keys of diffusion_policy's PushT: `pos_agent`, `vel_agent`, `block_pose`, `goal_pose` and `n_contacts`. `goal_pose` comes from the goal leaves of the state's variation, as in the source. |
 | The Fetch classes | Gymnasium-Robotics' observation dict, `observation`, `achieved_goal` and `desired_goal`, and `is_success`, the key of its step info. After a PickAndPlace step the values equal the source up to rounding; see [Fetch](../environments/fetch.md#task). |
-| The OGBench mazes | `observation` (OGBench's state observation), `xy`, `qpos`, `qvel` and `success`. Upstream returns `xy`, `qpos`, `qvel` and `success` only from `step`. `prev_qpos` and `prev_qvel` are not in a state and are not included. |
+| The OGBench mazes | `observation` (OGBench's state observation), `xy`, `qpos`, `qvel`, `prev_qpos`, `prev_qvel` and `success`. Upstream returns `xy`, `qpos`, `qvel`, `prev_qpos`, `prev_qvel` and `success` only from `step`. After a reset, `prev_qpos` and `prev_qvel` are the `qpos` and `qvel` of the reset. |
 
 The other classes raise `NotImplementedError`. Some of them return info in the task outputs of `step`.
 

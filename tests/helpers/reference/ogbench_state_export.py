@@ -35,6 +35,8 @@ def maze_state(self):
             "root/velocity": env.data.qvel.copy(),
             "simulator/time": [env.data.time],
             "simulator/warmstart": env.data.qacc_warmstart.copy(),
+            "output/prev_qpos": self._prev_qpos[i].copy(),
+            "output/prev_qvel": self._prev_qvel[i].copy(),
             "task/goal_pos": env.model.geom("target").pos.copy(),
             "task/id": [0 if env.cur_task_id is None else env.cur_task_id],
             "rng/env_state": _uint128_bytes(pcg["state"]["state"]),

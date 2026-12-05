@@ -44,6 +44,7 @@ HOST_GROUPS = (HOST_FLOAT, HOST_INT, HOST_BYTES, HOST_BOOL)
 def maze_schema(loco: str) -> StateSchema:
     """The State layout of a maze body: one leaf per dtype and role."""
     qpos, qvel, _ = BODIES[loco]
+    nq = sum(width for _, width in qpos)
     nv = sum(width for _, width in qvel)
     f64, i64 = torch.float64, torch.int64
     return StateSchema(
@@ -52,6 +53,8 @@ def maze_schema(loco: str) -> StateSchema:
             *(Field(name, (width,), f64, PHYSICS) for name, width in qpos + qvel),
             Field("simulator/time", (1,), f64, PHYSICS),
             Field("simulator/warmstart", (nv,), f64, PHYSICS),
+            Field("output/prev_qpos", (nq,), f64, PHYSICS),
+            Field("output/prev_qvel", (nv,), f64, PHYSICS),
             Field("task/goal_pos", (3,), f64, HOST_FLOAT),
             Field("task/id", (1,), i64, HOST_INT),
             Field("rng/env_state", (16,), torch.uint8, HOST_BYTES),
@@ -270,6 +273,9 @@ class OGBMazeAdapter(SimulatorAdapter):
         self._dtypes = {key: numpy_dtype(group.dtype) for key, group in self.schema.groups.items()}
         self._qpos, self._qvel, self.action_dim = BODIES[loco]
         self.envs = [_make_maze(loco, maze, task) for _ in range(self.num_envs)]
+        # The source's ``prev_qpos`` and ``prev_qvel`` of each environment: before its last step, or at its reset.
+        self._prev_qpos = np.zeros((self.num_envs, self.envs[0].model.nq))
+        self._prev_qvel = np.zeros((self.num_envs, self.envs[0].model.nv))
         self._global_rng = [np.random.RandomState(int(seed) + i).get_state() for i in range(self.num_envs)]
         # A point step outside the teleport maze draws no random numbers, so the environments step in one loop.
         self._point = loco == "point" and all(env._teleport_info is None for env in self.envs)
@@ -300,6 +306,7 @@ class OGBMazeAdapter(SimulatorAdapter):
                 self._global_rng[i] = np.random.RandomState(int(seeds[i])).get_state()
             options = reset_options(i, task_ids, task_cells)
             self._in_legacy_rng(i, env.reset, seed=None if seeds is None else int(seeds[i]), options=options)
+            self._prev_qpos[i], self._prev_qvel[i] = env.data.qpos, env.data.qvel
         return self.get_state()
 
     def _in_legacy_rng(self, instance, function, *args, **kwargs):
@@ -322,6 +329,8 @@ class OGBMazeAdapter(SimulatorAdapter):
             **_split(self._qvel, env.data.qvel),
             "simulator/time": [env.data.time],
             "simulator/warmstart": env.data.qacc_warmstart.copy(),
+            "output/prev_qpos": self._prev_qpos[instance],
+            "output/prev_qvel": self._prev_qvel[instance],
             "task/goal_pos": env.model.geom("target").pos.copy(),
             "task/id": [0 if env.cur_task_id is None else env.cur_task_id],
             "rng/env_state": _uint128_bytes(pcg["state"]["state"]),
@@ -349,7 +358,7 @@ class OGBMazeAdapter(SimulatorAdapter):
         data = [env.data for env in self.envs]
         time = np.array([[d.time] for d in data], np.float64)
         parts = [np.stack([d.qpos for d in data]), np.stack([d.qvel for d in data]), time]
-        parts.append(np.stack([d.qacc_warmstart for d in data]))
+        parts += [np.stack([d.qacc_warmstart for d in data]), self._prev_qpos, self._prev_qvel]
         return {group_path(PHYSICS): np.concatenate(parts, 1)}
 
     def validate(self, state):
@@ -370,6 +379,7 @@ class OGBMazeAdapter(SimulatorAdapter):
             env.data.time = float(v["simulator/time"][i, 0])
             mujoco.mj_forward(env.model, env.data)
             env.data.qacc_warmstart[:] = v["simulator/warmstart"][i]
+            self._prev_qpos[i], self._prev_qvel[i] = v["output/prev_qpos"][i], v["output/prev_qvel"][i]
             env.np_random.bit_generator.state = pcg
             self._global_rng[i] = legacy
 
@@ -399,6 +409,8 @@ class OGBMazeAdapter(SimulatorAdapter):
         ]
         self._last_outputs = outputs
         infos = [o[4] for o in outputs]
+        for i in range(self.num_envs) if active is None else np.flatnonzero(active):
+            self._prev_qpos[i], self._prev_qvel[i] = infos[i]["prev_qpos"], infos[i]["prev_qvel"]
         return TensorDict(
             {
                 **({"state": self.get_state()} if capture_state else {}),
@@ -443,6 +455,7 @@ class OGBMazeAdapter(SimulatorAdapter):
         target = prev_qpos + 0.2 * actions
         resting = _resting_instances(self._rest, envs, target)
         for i in range(self.num_envs) if active is None else np.flatnonzero(active):
+            self._prev_qpos[i], self._prev_qvel[i] = prev_qpos[i], prev_qvel[i]
             env = envs[i]
             data = env.data
             data.qpos[:] = target[i]
