@@ -162,17 +162,34 @@ class ClassicControlSemantics:
                 rows.append(np.asarray([rng.integers(0, int(node.n))]) + int(getattr(node, "start", 0)))
         return np.stack(rows)
 
-    def _configure_simulator(self):
+    @property
+    def physics_variation_leaves(self):
+        return tuple(f"physics.{name}" for name in _PHYSICS_SPACES[self.CLASSIC_DOMAIN])
+
+    def _configure_simulator(self, exact=None):
+        """Give the simulator the float64 physics of the installed variation.
+
+        The leaves are float32. A column that still holds the float32 of a constructor option or of the last
+        installed value keeps that float64 value. ``exact`` holds the float64 values a reset gives in
+        ``variation_values``; they replace the column.
+        """
         layout = {name: (off, width) for name, off, width in self.variation_space.flat_layout()}
         style = self.get_variation()
         given = self._physics_options()
+        installed = getattr(self, "_physics_installed", None)
         values = {}
         for name in _PHYSICS_SPACES[self.CLASSIC_DOMAIN]:
-            column = style[:, layout[f"physics.{name}"][0]].detach().cpu().numpy()
+            path = f"physics.{name}"
+            column = style[:, layout[path][0]].detach().cpu().numpy()
+            value = column.astype(np.float64)
             if name in given:
-                # A constructor option keeps its float64 value wherever the float32 leaf still holds it.
-                column = np.where(column == np.float32(given[name]), given[name], column.astype(np.float64))
-            values[name] = column
+                value = np.where(column == np.float32(given[name]), given[name], value)
+            if isinstance(installed, dict) and name in installed:
+                value = np.where(column == installed[name].astype(np.float32), installed[name], value)
+            if exact is not None and path in exact:
+                value = np.broadcast_to(np.asarray(exact[path], np.float64).reshape(-1), (self.B,)).copy()
+            values[name] = value
+        self._physics_installed = values
         self._simulator.configure(values)
 
     def _adopt_physics_state(self, state):
@@ -189,7 +206,7 @@ class ClassicControlSemantics:
     def _configure_variation(self, exact=None):
         super()._configure_variation(exact)
         if hasattr(self, "_simulator"):
-            self._configure_simulator()
+            self._configure_simulator(exact)
 
     def _layout(self):
         offsets = {self.sim_state_names[index]: packed for packed, index in enumerate(self.render_from_sim)}

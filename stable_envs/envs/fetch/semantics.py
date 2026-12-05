@@ -364,6 +364,41 @@ class FetchSemantics:
         with wp.ScopedDevice(str(self.device)):
             return super()._render(*args, **kwargs)
 
+    def _source_task(self):
+        from .simulation.batch import FetchTask
+        from .simulation.observations import ObservationLayout
+
+        if self._task is None:
+            task = FetchTask(self.SCENE, "dense" if "Dense" in self.REF_ID else "sparse")
+            self._task = (task, ObservationLayout(task.model, task.has_object, task.n_substeps))
+        return self._task
+
+    def compute_reward(self, achieved_goal, desired_goal, info=None):
+        """Return gymnasium-robotics' reward for ``achieved_goal`` and ``desired_goal``, as ``compute_reward`` gives it.
+
+        The goals are arrays of equal shape whose last dimension holds the 3 goal coordinates; the leading dimensions
+        are batch dimensions. ``d`` is the Euclidean distance between the two goals. The sparse tasks give
+        ``-(d > threshold)`` in float32 and the dense tasks give ``-d``, with the task's ``distance_threshold`` (0.05).
+        ``info`` is not read; the argument is there for the source's signature, so goal relabelling (HER) can call
+        the method. NumPy inputs give a NumPy array; tensors give a tensor on their device.
+        """
+        self._check_open("compute_reward")
+        task, _ = self._source_task()
+        if achieved_goal.shape != desired_goal.shape:
+            raise ValueError(
+                f"achieved_goal and desired_goal must have the same shape; got {tuple(achieved_goal.shape)} "
+                f"and {tuple(desired_goal.shape)}"
+            )
+        device = next((g.device for g in (achieved_goal, desired_goal) if isinstance(g, torch.Tensor)), None)
+        if device is not None:
+            # NumPy's norm on the host, so a tensor gets the source's value bit for bit.
+            achieved_goal, desired_goal = (
+                g.detach().cpu().numpy() if isinstance(g, torch.Tensor) else g for g in (achieved_goal, desired_goal)
+            )
+        d = np.linalg.norm(np.asarray(achieved_goal) - np.asarray(desired_goal), axis=-1)
+        reward = -(d > task.distance_threshold).astype(np.float32) if task.reward_type == "sparse" else -d
+        return reward if device is None else torch.as_tensor(np.asarray(reward), device=device)
+
     def source_info(self, state):
         """Return gymnasium-robotics' goal-conditioned observation and info for each batch row of ``state``.
 
@@ -378,15 +413,11 @@ class FetchSemantics:
         State's positions, which equals the source up to rounding (about 1e-15). A ``block.mass`` other than the
         registered mass also changes the velocities only by rounding.
         """
-        from .simulation.batch import FetchTask
-        from .simulation.observations import ObservationLayout, state_observations
+        from .simulation.observations import state_observations
 
         self._check_open("source_info")
         self._validate_state(state)
-        if self._task is None:
-            task = FetchTask(self.SCENE, "dense" if "Dense" in self.REF_ID else "sparse")
-            self._task = (task, ObservationLayout(task.model, task.has_object, task.n_substeps))
-        task, layout = self._task
+        task, layout = self._source_task()
         v = self._schema.views(state.detach().cpu(), ["qpos", "qvel", "goal", "lifecycle/elapsed_steps"], numpy=True)
         observation, achieved = state_observations(
             layout, v["qpos"], v["qvel"], v["lifecycle/elapsed_steps"][:, 0], forwarded=task.block_gripper

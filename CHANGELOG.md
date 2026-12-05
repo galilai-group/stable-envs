@@ -62,6 +62,11 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - The Craftax classes have physics variation: the variation leaves set fields of the upstream `EnvParams` for each environment, and the state keeps the values, so `set_state` restores them.
 - `snv.FrameLoader(env, states, batch_size)` yields the frames of stored States or rows a batch at a time. It draws many batches in one `env.render` call, with a chunk size that it picks from free device memory and caps at the environment's `render_ahead_rows`, so small batches draw at the per-frame cost of a large batch. Each batch has the same bytes as `env.render` of its states, except for `OGBCube` on CUDA, where a few pixels differ by 1 level.
 - `step(..., state=False)` skips building the final state; the result then has no `state` key, and `get_state()` builds the state on demand.
+- The Fetch classes have `compute_reward(achieved_goal, desired_goal, info)` with the signature and values of gymnasium-robotics: `-(d > 0.05)` in float32 for the sparse tasks and `-d` for the dense tasks, where `d` is the distance between the goals, over any leading batch dimensions. Goal relabelling, such as HER, can call it.
+- `PushT` and `PushTDiscrete` take the source arguments `block_cog`, `damping` and `relative`. `block_cog` sets the center of gravity of the block, `damping` sets Pymunk's `Space.damping`, and `relative=False` makes an action the target position of the agent in pixels, with action bounds 0 and 512. The Numba, JAX and Triton physics apply them.
+- The PushT reset options `state` and `goal_state` take a `(num_envs, 7)` array, with one start state or goal state for each row, in addition to seven values for every row.
+- The DM Control classes accept the reset options `qpos` and `qvel`, together: the reset then writes these joint positions and velocities into each row and forwards the physics, as a dm_control caller that sets `physics.data.qpos` and `qvel` after the reset. Each option is one row for the batch or one row for each environment.
+- `source_info` of the DM Control Reacher classes has the key `finger_position`: the x and y of the `finger` geom, from which dm_control computes `to_target`.
 
 ### Changed
 
@@ -82,6 +87,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - A Fetch step of one action on `mujoco.batch` puts the outputs, the state and the `states` into one host buffer and moves them in one copy, as DM Control does. On CUDA, a step at 16 environments takes about 30 % less time.
 - The DM Control rewards compute dm_control's `tolerance` with the same NumPy operations in the same order, without its argument checks, and without the in-bounds mask when both bounds are 0. The results do not change. A Cartpole Balance step of one environment on the CPU takes about 20 % less time.
 - The DM Control Cheetah reset runs its 199 settling steps on a `mujoco.batch` with `dmc_threads` threads, not on the step batch, which has fewer threads. The results do not change.
+- Classic control keeps the float64 value of a physics leaf that `variation_values` gives, such as `{"physics.dt": 0.04}`, in place of its float32 value, so the trajectory is Gymnasium's with that value.
 
 ### Fixed
 

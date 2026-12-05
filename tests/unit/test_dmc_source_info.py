@@ -16,6 +16,7 @@ SUITE = {
     "DMCFingerSpin": ("finger", "spin"),
     "DMCFingerTurnEasy": ("finger", "turn_easy"),
     "DMCPointMassEasy": ("point_mass", "easy"),
+    "DMCReacherEasy": ("reacher", "easy"),
     "DMCSwimmerSwimmer6": ("swimmer", "swimmer6"),
 }
 TRACKCOM = {
@@ -108,6 +109,9 @@ def test_source_info_matches_dm_control(name):
                             continue
                         _exact(info[key][i], np.asarray(value, np.float64), f"t={t} env {i} {key}")
                     _exact(info["qpos"][i], wrapper.physics.data.qpos, f"t={t} env {i} qpos")
+                    if SUITE[name][0] == "reacher":
+                        finger = wrapper.physics.named.data.geom_xpos["finger", :2]
+                        _exact(info["finger_position"][i], finger, f"t={t} env {i} finger_position")
                     _exact(info["score"][i], ref.cumulative[i] / 1000.0, f"t={t} env {i} score")
         finally:
             ref.close()

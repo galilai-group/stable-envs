@@ -10,9 +10,34 @@ from ...._core.tensordicts import build_tensordict
 from .numba_physics import warm_start
 from .numeric import MAX_SHAPES, geometry_columns, install_latest
 from .replay import HISTORY_KEYS, validate_seed
-from .replay_batch import PushTReplayAdapter, instance_options
+from .replay_batch import PushTReplayAdapter, has_row_options, instance_options
 
 _TORCH_DTYPES: dict = {}
+
+
+def control_settings(config):
+    """``(relative, damping)``: whether actions are offsets, and the velocity factor of one 0.01 s physics substep.
+
+    Pymunk scales the velocities of dynamic bodies by ``Space.damping ** dt`` in each substep. The source sets the
+    damping to 0 unless its ``damping`` argument gives one.
+    """
+    config = config or {}
+    damping = config.get("damping")
+    return bool(config.get("relative", True)), 0.0 if damping is None else float(damping) ** 0.01
+
+
+def control_targets(body_xy, actions, relative):
+    """The agent's PD target of each environment, and whether the control runs in float32.
+
+    Relative actions move the target ``100 * action`` from the agent, in the action's precision, as the source
+    adds them to the position. Absolute actions are the target; the source subtracts the position as a float64
+    vector, so the control runs in float64.
+    """
+    if not relative:
+        return actions.to(torch.float64) if torch.is_tensor(actions) else actions.astype(np.float64), False
+    if torch.is_tensor(actions):
+        return (body_xy.to(actions.dtype) + actions * 100).to(torch.float64), actions.dtype == torch.float32
+    return (body_xy.astype(actions.dtype) + actions * 100).astype(np.float64), actions.dtype == np.float32
 
 
 def _dtype(value):
@@ -113,6 +138,7 @@ class PushTBatchAdapter(PushTReplayAdapter):
 
     def __init__(self, batch, device="cpu", seed=0, *, discrete=False, config=None, processes=0, cpus=None):
         self._pool, self._pool_owns = None, False
+        self._relative, self._damping = control_settings(config)
         super().__init__(batch, device, seed, discrete=discrete, config=config)
         try:
             self._initialize_device()
@@ -349,6 +375,8 @@ class PushTBatchAdapter(PushTReplayAdapter):
             instances = [
                 instance_options(space, options, self.num_envs, instance) for instance in range(self.num_envs)
             ]
+        elif has_row_options(options, self.num_envs):
+            instances = [instance_options(None, options, self.num_envs, instance) for instance in range(self.num_envs)]
         else:
             instances = [options] * self.num_envs
         # Workers that do not own the environments first take the owners' metadata from the columns.
@@ -407,8 +435,8 @@ class PushTBatchAdapter(PushTReplayAdapter):
             relative = torch.stack((polar[:, 0] * theta.cos(), polar[:, 0] * theta.sin()), 1).to(torch.float32)
         else:
             relative = actions
-        target = (self._body[:, 0, :2].to(relative.dtype) + relative * 100).to(torch.float64)
-        self._physics(target, relative.dtype == torch.float32, active, everyone)
+        target, single = control_targets(self._body[:, 0, :2], relative, self._relative)
+        self._physics(target, single, active, everyone)
         width = self._history_width() + 1
         if width > self._actions.shape[1]:
             capacity = max(16, 2 * self._actions.shape[1])

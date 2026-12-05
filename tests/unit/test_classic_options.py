@@ -59,8 +59,7 @@ def _policy(domain, observation, rng):
 def _references(domain, options, max_steps, state, seed):
     """Gymnasium environments made with the options, holding the physical constants of ``state``.
 
-    Without options a class holds the float32 rounding of its default constants; the references take the values
-    of the State, except the options, which the State must hold exactly.
+    The references take the values of the State, except the options, which the State must hold exactly.
     """
     envs = [gym.make(_ENV_IDS[domain], max_episode_steps=max_steps, **options) for _ in range(NUM_ENVS)]
     observations = []
@@ -350,3 +349,38 @@ def test_pendulum_arrow_colour_recolours_only_the_arrow():
     window[500 - first - size : 500 - first, first : first + size] = True
     assert not (changed & ~window).any()
     assert (coloured[..., 0][changed] >= black[..., 0][changed]).all()
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_physics_variation_values_keep_their_float64_value(backend):
+    """``variation_values`` physics stay float64: ``dt=0.04`` gives Gymnasium's Pendulum with ``dt=0.04``."""
+    if backend == "numba" and "pendulum" not in STEPS:
+        pytest.skip("no compiled pendulum step")
+    seed, steps = 3, 200
+    with se.make("Pendulum", num_envs=NUM_ENVS, device="cpu", simulation_backend=backend) as env:
+        default = get_field(env.reset(seed=seed), "physics/dt").clone()
+        dt = np.array([0.04, 0.03, 0.07, 0.04])
+        state = env.reset(seed=seed, options={"variation_values": {"physics.dt": dt[:, None], "physics.g": 9.81}})
+        assert get_field(state, "physics/dt").reshape(-1).tolist() == dt.tolist()
+        assert get_field(state, "physics/g").reshape(-1).tolist() == [9.81] * NUM_ENVS
+        references = [gym.make("Pendulum-v1", g=9.81).unwrapped for _ in range(NUM_ENVS)]
+        for i, ref in enumerate(references):
+            ref.dt = float(dt[i])
+            ref.reset(seed=seed + i)
+        np.testing.assert_array_equal(_sim_state("pendulum", state), np.stack([r.state for r in references]))
+        rng = np.random.default_rng(1)
+        # Torch agrees to rounding, so each Torch step starts from the references' state.
+        atol = 1e-9 if backend == "torch" else 0.0
+        for t in range(steps):
+            actions = rng.uniform(-2.0, 2.0, (NUM_ENVS, 1)).astype(np.float32)
+            if backend == "torch":
+                state = env.get_state()
+                for k, name in enumerate(_STATE_NAMES["pendulum"]):
+                    get_field(state, name).copy_(torch.tensor([[r.state[k]] for r in references], dtype=torch.float64))
+                env.set_state(state)
+            out = env.step(torch.as_tensor(actions), frames=None)
+            rewards = [ref.step(a)[1] for ref, a in zip(references, actions, strict=True)]
+            held = np.stack([np.asarray(r.state, np.float64) for r in references])
+            np.testing.assert_allclose(_sim_state("pendulum", out["state"]), held, rtol=0, atol=atol, err_msg=f"t={t}")
+            np.testing.assert_allclose(out["reward"].reshape(-1).numpy(), rewards, rtol=0, atol=atol, err_msg=f"t={t}")
+        assert torch.equal(get_field(env.reset(seed=seed), "physics/dt"), default)

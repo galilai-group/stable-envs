@@ -593,9 +593,11 @@ def advance_kernel(
     work,
     tight,
     B,
+    damping,
     S: tl.constexpr,
     C: tl.constexpr,
     CIRCLE: tl.constexpr,
+    DAMPED: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
     instance = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
@@ -677,10 +679,16 @@ def advance_kernel(
         c, s = tl.cos(ba), tl.sin(ba)
         bx, by = cbx - (c * gbx - s * gby), cby - (s * gbx + c * gby)
         _store_tight(tight, B, instance, mask, vertices, radius, ax, ay, aa, bx, by, ba, vax, vay, bvx, bvy, S)
-        # Space.damping zeroes dynamic bodies after integration.
+        # Space.damping scales the velocities of dynamic bodies after integration; the source's default zeroes them.
         vaw = aw
-        vax, vay, vaw = tl.where(ima > 0, 0.0, vax), tl.where(ima > 0, 0.0, vay), tl.where(ima > 0, 0.0, vaw)
-        vbx, vby, vbw = tl.where(imb > 0, 0.0, bvx), tl.where(imb > 0, 0.0, bvy), tl.where(imb > 0, 0.0, bw)
+        if DAMPED:
+            vax, vay = tl.where(ima > 0, vax * damping + 0.0, vax), tl.where(ima > 0, vay * damping + 0.0, vay)
+            vaw = tl.where(ima > 0, vaw * damping + 0.0, vaw)
+            vbx, vby = tl.where(imb > 0, bvx * damping + 0.0, bvx), tl.where(imb > 0, bvy * damping + 0.0, bvy)
+            vbw = tl.where(imb > 0, bw * damping + 0.0, bw)
+        else:
+            vax, vay, vaw = tl.where(ima > 0, 0.0, vax), tl.where(ima > 0, 0.0, vay), tl.where(ima > 0, 0.0, vaw)
+            vbx, vby, vbw = tl.where(imb > 0, 0.0, bvx), tl.where(imb > 0, 0.0, bvy), tl.where(imb > 0, 0.0, bw)
         _contacts(scratch, B, instance, mask, vertices, enabled, radius, ima, imb, ax, ay, aa, bx, by, ba, S, CIRCLE)
         # Contact geometry; the starting impulse of each contact from its arbiter's cached contacts.
         for i in range(C):
@@ -849,6 +857,7 @@ def advance(
     geometry,
     target,
     circle,
+    damping,
     active,
     contacts,
     segments,
@@ -857,6 +866,8 @@ def advance(
     work,
 ):
     """Step every ``active`` environment in place, as ``numba_physics.advance_batch`` does.
+
+    ``damping`` is the velocity factor of a substep (``batch.control_settings``).
 
     ``tree`` is the broadphase (rows, bounds) and ``order`` the leaves in hash-set order (``numba_broadphase``).
     ``geometry`` is (vertices, centers, inverse, radius, enabled as uint8). ``contacts`` gets the contacts
@@ -891,9 +902,11 @@ def advance(
         ints,
         floats,
         count,
+        float(damping),
         S=vertices.shape[2],
         C=cached.shape[1],
         CIRCLE=bool(circle),
+        DAMPED=bool(damping),
         BLOCK=block,
     )
 

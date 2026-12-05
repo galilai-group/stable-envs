@@ -23,8 +23,30 @@ def _leaves(space):
     return {p.strip("/").replace("/", "."): n for p, n in nodes(space) if not hasattr(n, "spaces")}
 
 
+#: Reset options of one source state: seven values for every environment, or ``(num_envs, 7)`` with one row each.
+ROW_OPTIONS = ("state", "goal_state")
+
+
+def has_row_options(options, num_envs):
+    """Whether ``options`` gives a ``ROW_OPTIONS`` entry with one row per environment."""
+    return any(np.shape(_host(options[key])) == (num_envs, 7) for key in ROW_OPTIONS if key in (options or {}))
+
+
+def _host(value):
+    return value.detach().cpu().numpy() if torch.is_tensor(value) else value
+
+
 def instance_options(space, options, num_envs, instance):
-    """Select environment ``instance`` of each ``variation_values`` entry shaped ``(num_envs, *leaf.shape)``."""
+    """Select environment ``instance`` of each ``variation_values`` entry shaped ``(num_envs, *leaf.shape)``.
+
+    A ``state`` or ``goal_state`` option shaped ``(num_envs, 7)`` gives each environment its own row.
+    """
+    if has_row_options(options, num_envs):
+        options = dict(options)
+        for key in ROW_OPTIONS:
+            value = np.asarray(_host(options[key])) if key in options else None
+            if value is not None and value.shape == (num_envs, 7):
+                options[key] = value[instance].copy()
     values = (options or {}).get("variation_values")
     if not isinstance(values, dict):
         return options

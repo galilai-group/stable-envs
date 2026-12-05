@@ -13,7 +13,7 @@ class _ReacherQPosSemantics(_ReacherSemantics):
     simulation_backends = ("native",)
     execution_mode = "DELEGATED_CPU"
     SIMULATOR = "reacher-qpos_match"
-    extra_reset_options = ("target_qpos",)
+    extra_reset_options = (*_ReacherSemantics.extra_reset_options, "target_qpos")
     qpos_threshold = QPOS_THRESHOLD
 
     def _make_simulator(self):

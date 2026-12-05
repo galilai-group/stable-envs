@@ -123,7 +123,10 @@ def reset_options(seed, options):
         if key in options:
             value = np.asarray(options[key])
             if value.shape != (7,) or value.dtype not in ACTION_DTYPES[:2] or not np.isfinite(value).all():
-                raise ValueError("Explicit PushT reset state/goal requires seven finite float32/float64 values")
+                raise ValueError(
+                    "Explicit PushT reset state/goal requires seven finite float32/float64 values, or one such row "
+                    "per environment"
+                )
             options[key] = value.copy()
     return options
 
@@ -141,15 +144,17 @@ class PushTReplay:
         if _pymunk_version() != "7.2.0":
             raise RuntimeError("PushT replay requires official pymunk==7.2.0")
         self.discrete = bool(discrete)
-        self.config = dict(resolution=224, render_action=False, with_target=True)
+        self.config = dict(
+            resolution=224, render_action=False, with_target=True, block_cog=None, damping=None, relative=True
+        )
         if config is not None:
             if set(config) - set(self.config):
                 raise ValueError("Unsupported private PushT replay configuration")
             self.config.update(config)
         if type(self.config["resolution"]) is not int or self.config["resolution"] < 1:
             raise ValueError("PushT resolution must be a positive integer")
-        if any(type(self.config[k]) is not bool for k in ("render_action", "with_target")):
-            raise ValueError("PushT render flags must be bool")
+        if any(type(self.config[k]) is not bool for k in ("render_action", "with_target", "relative")):
+            raise ValueError("PushT render flags and relative must be bool")
         self.env = (GoalPushTDiscrete if self.discrete else GoalPushT)(**self.config) if engine is None else engine
         self.length = 0
         self._actions = np.zeros((0, 2), np.float64)

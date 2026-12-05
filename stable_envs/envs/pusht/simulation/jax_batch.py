@@ -49,5 +49,6 @@ class PushTJaxAdapter(PushTBatchAdapter):
                 from_torch(target),
                 self._circle,
                 single,
+                self._damping,
             )
             return tuple(torch.from_dlpack(v) for v in outputs)
