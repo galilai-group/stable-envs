@@ -9,6 +9,7 @@ import torch
 from . import physics as _physics
 from .batch import ZZ, scalar_tolerance, tolerance
 from .first_family import suite_env
+from .goals import domain_key, task_arguments
 from .instances import DMCInstances
 from .registered import apply_appearance, apply_floor_friction, compile_physics, normalized, source_model
 from .state import core_fields
@@ -143,7 +144,8 @@ def _quadruped_move():
     return Move
 
 
-def _make_env(domain, seed):
+def _make_env(key, seed):
+    domain = domain_key(key)
     if "-" in domain:
         return suite_env(*domain.split("-"), seed)
     from dm_control.rl import control
@@ -166,8 +168,9 @@ def _make_env(domain, seed):
     elif domain == "quadruped":
         from dm_control.suite import quadruped as module
 
-        xml, assets = module.make_model(floor_size=10.0), module.common.ASSETS
-        task = _quadruped_move()(desired_speed=0.5, random=seed)
+        speed = task_arguments(key).get("speed", 0.5)
+        xml, assets = module.make_model(floor_size=module._DEFAULT_TIME_LIMIT * speed), module.common.ASSETS
+        task = _quadruped_move()(desired_speed=speed, random=seed)
     else:
         raise ValueError(f"Unsupported aligned DMC domain {domain!r}")
     model = source_model(module, xml, assets)
@@ -210,13 +213,14 @@ def _make_env(domain, seed):
 
 
 class DMCAlignedAdapter(DMCInstances):
-    """BallInCup, Finger, Manipulator, Quadruped, PointMass and Swimmer environments."""
+    """BallInCup, Finger, Manipulator, Quadruped, PointMass and Swimmer environments, and Quadruped Run."""
 
-    def __init__(self, domain, num_envs, device="cpu", seed=0):
+    def __init__(self, key, num_envs, device="cpu", seed=0):
+        domain = domain_key(key)
         if domain not in CONFIG:
-            raise ValueError(f"Unsupported aligned DMC domain {domain!r}")
+            raise ValueError(f"Unsupported aligned DMC domain {key!r}")
         self.domain = domain
-        super().__init__(domain, num_envs, device, seed, lambda s: _make_env(domain, s), _core(domain))
+        super().__init__(key, num_envs, device, seed, lambda s: _make_env(key, s), _core(domain))
 
     def _info(self, env, instance):
         physics = env.physics
@@ -332,12 +336,12 @@ class ManipulatorBatch:
 
 
 class QuadrupedBatch:
-    """Quadruped walk batch environments."""
+    """Quadruped batch environments of dm_control's Move task at ``speed`` (Walk at 0.5)."""
 
-    def __init__(self, b, models):
+    def __init__(self, b, models, speed=0.5):
         import mujoco
 
-        self.b, self.models = b, models
+        self.b, self.models, self.speed = b, models, speed
 
         m, sensor = models[0], mujoco.mjtSensor
         # Gyro, accelerometer, force and torque sensors each have three values.
@@ -382,7 +386,8 @@ class QuadrupedBatch:
     def reward(self):
         inf = float("inf")
         upright = tolerance(self.xmat[:, self.torso, ZZ], (1.0, inf), margin=2.0, sigmoid="linear", value_at_margin=0)
-        move = tolerance(self.s[:, self.velocimeter[0]], (0.5, inf), margin=0.5, sigmoid="linear", value_at_margin=0.5)
+        velocity, speed = self.s[:, self.velocimeter[0]], self.speed
+        move = tolerance(velocity, (speed, inf), margin=speed, sigmoid="linear", value_at_margin=0.5)
         return upright * move
 
     def observation(self):
@@ -455,6 +460,7 @@ ALIGNED_BATCH = {
     "finger-turn_easy": partial(FingerBatch, spin=False),
     "manipulator": ManipulatorBatch,
     "quadruped": QuadrupedBatch,
+    "quadruped-run": partial(QuadrupedBatch, speed=5),
     "point_mass-easy": PointMassBatch,
     "swimmer-swimmer6": SwimmerBatch,
 }

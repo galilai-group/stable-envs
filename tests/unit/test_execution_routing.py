@@ -125,7 +125,7 @@ def test_reacher_routes_without_changing_the_output_device(monkeypatch, batch, d
     assert execution.dmc_backend("reacher", device, backend) == expected
     kind, args, _ = execution.make_dmc_adapter("reacher", batch, device, 17, simulation_backend=backend)
     assert kind == (expected if expected in {"mjx", "mjwarp"} else "batch")
-    assert args == ((batch, device, 17) if expected == "mjx" else ("reacher", batch, device, 17))
+    assert args == ((batch, device, 17, "reacher") if expected == "mjx" else ("reacher", batch, device, 17))
 
 
 @pytest.mark.family("dmc")

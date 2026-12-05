@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from ._cells import trackcom_cell
+from ._cells import goal_cell, trackcom_cell
 from ._continuation import DMCContinuationSemantics
 
 VISUAL_FIDELITY: dict[str, dict] = {
@@ -26,4 +26,37 @@ DMCHopperHop = trackcom_cell(
     0,
     VISUAL_FIDELITY["DMCHopperHop"],
     bases=(DMCContinuationSemantics,),
+)
+
+_BASES = (DMCContinuationSemantics,)
+# Another task changes only the reward; the frame of a State is the one DMCHopperHop draws.
+_HOP = VISUAL_FIDELITY["DMCHopperHop"]
+
+DMCHopperStand = trackcom_cell("DMCHopperStand", "hopper", "stand", 0, _HOP, bases=_BASES, SIMULATOR="hopper-stand")
+DMCHopperHopBackward = goal_cell(
+    "DMCHopperHopBackward",
+    "hopper",
+    "hop_backward",
+    "hop-backward",
+    "The hopper hops backward. The reward needs an upright torso and a backward speed of 1 m/s or more.",
+    _HOP,
+    _BASES,
+)
+DMCHopperFlip = goal_cell(
+    "DMCHopperFlip",
+    "hopper",
+    "flip",
+    "flip",
+    "The hopper turns forward flips. The reward increases with the forward angular momentum of the torso, up to 5.",
+    _HOP,
+    _BASES,
+)
+DMCHopperFlipBackward = goal_cell(
+    "DMCHopperFlipBackward",
+    "hopper",
+    "flip_backward",
+    "flip-backward",
+    "The hopper turns backward flips. The reward increases with the backward angular momentum of the torso, up to 5.",
+    _HOP,
+    _BASES,
 )

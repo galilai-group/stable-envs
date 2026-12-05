@@ -1,0 +1,1407 @@
+{
+  "reference_commit": "21446f1ede6d5284e981bd7b47f432b994e6d812",
+  "seed": 17,
+  "batch": 2,
+  "steps": 200,
+  "generator": "scripts/testing/freeze_dmc_goal_oracle.py",
+  "versions": {
+    "numpy": "2.5.3",
+    "mujoco": "3.17.0",
+    "dm-control": "1.0.50",
+    "stable-worldmodel": "0.1.1"
+  },
+  "source": "Pinned stable-worldmodel wrappers with each task; independent of the candidate adapter",
+  "domains": {
+    "cheetah": {
+      "file": "cheetah_swm_21446f1_mujoco317.npz",
+      "sha256": "0cb0bd6eba61b858f690d9f8a65e26aa448104f4eec9bd95d90e32fc015ddbf9",
+      "arrays": {
+        "actions": {
+          "shape": [
+            200,
+            2,
+            6
+          ],
+          "dtype": "float64"
+        },
+        "state/qpos": {
+          "shape": [
+            201,
+            2,
+            9
+          ],
+          "dtype": "float64"
+        },
+        "state/qvel": {
+          "shape": [
+            201,
+            2,
+            9
+          ],
+          "dtype": "float64"
+        },
+        "state/time": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "state/warmstart": {
+          "shape": [
+            201,
+            2,
+            9
+          ],
+          "dtype": "float64"
+        },
+        "state/lifecycle/step_count": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "int64"
+        },
+        "state/lifecycle/reset_next_step": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "bool"
+        },
+        "state/rng/keys": {
+          "shape": [
+            201,
+            2,
+            624
+          ],
+          "dtype": "int64"
+        },
+        "state/rng/position": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "int64"
+        },
+        "state/rng/has_gauss": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "bool"
+        },
+        "state/rng/cached_gaussian": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "state/physics/gravity/x": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "state/physics/gravity/y": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "state/physics/gravity/z": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "state/physics/agent/torso_density": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "state/physics/agent/back_foot_density": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "state/physics/floor/friction": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "output/terminated": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "bool"
+        },
+        "output/truncated": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "bool"
+        },
+        "output/observation": {
+          "shape": [
+            200,
+            2,
+            17
+          ],
+          "dtype": "float32"
+        },
+        "output/success": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "output/info/qpos": {
+          "shape": [
+            200,
+            2,
+            9
+          ],
+          "dtype": "float64"
+        },
+        "output/info/qvel": {
+          "shape": [
+            200,
+            2,
+            9
+          ],
+          "dtype": "float64"
+        },
+        "output/info/speed": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "output/info/torso_height": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "output/info/bfoot_height": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "output/info/ffoot_height": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "output/info/angmomentum": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/run-backward/output/reward": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/run-backward/output/score": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/run-backward/state/task/cumulative_reward": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "task/stand-front/output/reward": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/stand-front/output/score": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/stand-front/state/task/cumulative_reward": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "task/stand-back/output/reward": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/stand-back/output/score": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/stand-back/state/task/cumulative_reward": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "task/jump/output/reward": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/jump/output/score": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/jump/state/task/cumulative_reward": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "task/run-front/output/reward": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/run-front/output/score": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/run-front/state/task/cumulative_reward": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "task/run-back/output/reward": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/run-back/output/score": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/run-back/state/task/cumulative_reward": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "task/lie-down/output/reward": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/lie-down/output/score": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/lie-down/state/task/cumulative_reward": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "task/legs-up/output/reward": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/legs-up/output/score": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/legs-up/state/task/cumulative_reward": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "task/flip/output/reward": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/flip/output/score": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/flip/state/task/cumulative_reward": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "task/flip-backward/output/reward": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/flip-backward/output/score": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/flip-backward/state/task/cumulative_reward": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        }
+      },
+      "tasks": {
+        "run-backward": "DMCCheetahRunBackward",
+        "stand-front": "DMCCheetahStandFront",
+        "stand-back": "DMCCheetahStandBack",
+        "jump": "DMCCheetahJump",
+        "run-front": "DMCCheetahRunFront",
+        "run-back": "DMCCheetahRunBack",
+        "lie-down": "DMCCheetahLieDown",
+        "legs-up": "DMCCheetahLegsUp",
+        "flip": "DMCCheetahFlip",
+        "flip-backward": "DMCCheetahFlipBackward"
+      }
+    },
+    "walker": {
+      "file": "walker_swm_21446f1_mujoco317.npz",
+      "sha256": "5064578c93eb082a0e74460a5f407dbaad8f55c51279759819ac31498ba99196",
+      "arrays": {
+        "actions": {
+          "shape": [
+            200,
+            2,
+            6
+          ],
+          "dtype": "float64"
+        },
+        "state/qpos": {
+          "shape": [
+            201,
+            2,
+            9
+          ],
+          "dtype": "float64"
+        },
+        "state/qvel": {
+          "shape": [
+            201,
+            2,
+            9
+          ],
+          "dtype": "float64"
+        },
+        "state/time": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "state/warmstart": {
+          "shape": [
+            201,
+            2,
+            9
+          ],
+          "dtype": "float64"
+        },
+        "state/lifecycle/step_count": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "int64"
+        },
+        "state/lifecycle/reset_next_step": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "bool"
+        },
+        "state/rng/keys": {
+          "shape": [
+            201,
+            2,
+            624
+          ],
+          "dtype": "int64"
+        },
+        "state/rng/position": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "int64"
+        },
+        "state/rng/has_gauss": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "bool"
+        },
+        "state/rng/cached_gaussian": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "state/physics/gravity/x": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "state/physics/gravity/y": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "state/physics/gravity/z": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "state/physics/agent/torso_density": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "state/physics/agent/left_foot_density": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "state/physics/floor/friction": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "state/physics/floor/rotation_y": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "output/terminated": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "bool"
+        },
+        "output/truncated": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "bool"
+        },
+        "output/observation": {
+          "shape": [
+            200,
+            2,
+            24
+          ],
+          "dtype": "float32"
+        },
+        "output/success": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "output/info/qpos": {
+          "shape": [
+            200,
+            2,
+            9
+          ],
+          "dtype": "float64"
+        },
+        "output/info/qvel": {
+          "shape": [
+            200,
+            2,
+            9
+          ],
+          "dtype": "float64"
+        },
+        "output/info/speed": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "output/info/torso_height": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "output/info/torso_upright": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "output/info/left_foot_height": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "output/info/right_foot_height": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "output/info/left_thigh_height": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "output/info/right_thigh_height": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/stand/output/reward": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/stand/output/score": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/stand/state/task/cumulative_reward": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "task/run/output/reward": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/run/output/score": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/run/state/task/cumulative_reward": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "task/walk-backward/output/reward": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/walk-backward/output/score": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/walk-backward/state/task/cumulative_reward": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "task/arabesque/output/reward": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/arabesque/output/score": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/arabesque/state/task/cumulative_reward": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "task/lie_down/output/reward": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/lie_down/output/score": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/lie_down/state/task/cumulative_reward": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "task/legs_up/output/reward": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/legs_up/output/score": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/legs_up/state/task/cumulative_reward": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "task/flip/output/reward": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/flip/output/score": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/flip/state/task/cumulative_reward": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        }
+      },
+      "tasks": {
+        "stand": "DMCWalkerStand",
+        "run": "DMCWalkerRun",
+        "walk-backward": "DMCWalkerWalkBackward",
+        "arabesque": "DMCWalkerArabesque",
+        "lie_down": "DMCWalkerLieDown",
+        "legs_up": "DMCWalkerLegsUp",
+        "flip": "DMCWalkerFlip"
+      }
+    },
+    "hopper": {
+      "file": "hopper_swm_21446f1_mujoco317.npz",
+      "sha256": "6b203618236b434c39e6393a507acf60a495d4c3a300a46cedbaccc10af03223",
+      "arrays": {
+        "actions": {
+          "shape": [
+            200,
+            2,
+            4
+          ],
+          "dtype": "float64"
+        },
+        "state/qpos": {
+          "shape": [
+            201,
+            2,
+            7
+          ],
+          "dtype": "float64"
+        },
+        "state/qvel": {
+          "shape": [
+            201,
+            2,
+            7
+          ],
+          "dtype": "float64"
+        },
+        "state/time": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "state/warmstart": {
+          "shape": [
+            201,
+            2,
+            7
+          ],
+          "dtype": "float64"
+        },
+        "state/lifecycle/step_count": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "int64"
+        },
+        "state/lifecycle/reset_next_step": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "bool"
+        },
+        "state/rng/keys": {
+          "shape": [
+            201,
+            2,
+            624
+          ],
+          "dtype": "int64"
+        },
+        "state/rng/position": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "int64"
+        },
+        "state/rng/has_gauss": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "bool"
+        },
+        "state/rng/cached_gaussian": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "state/physics/gravity/x": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "state/physics/gravity/y": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "state/physics/gravity/z": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "state/physics/agent/torso_density": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "state/physics/agent/foot_density": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "state/physics/floor/friction": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "output/terminated": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "bool"
+        },
+        "output/truncated": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "bool"
+        },
+        "output/observation": {
+          "shape": [
+            200,
+            2,
+            15
+          ],
+          "dtype": "float32"
+        },
+        "output/success": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "output/info/qpos": {
+          "shape": [
+            200,
+            2,
+            7
+          ],
+          "dtype": "float64"
+        },
+        "output/info/qvel": {
+          "shape": [
+            200,
+            2,
+            7
+          ],
+          "dtype": "float64"
+        },
+        "output/info/speed": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "output/info/height": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "output/info/angmomentum": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/stand/output/reward": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/stand/output/score": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/stand/state/task/cumulative_reward": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "task/hop-backward/output/reward": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/hop-backward/output/score": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/hop-backward/state/task/cumulative_reward": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "task/flip/output/reward": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/flip/output/score": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/flip/state/task/cumulative_reward": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "task/flip-backward/output/reward": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/flip-backward/output/score": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/flip-backward/state/task/cumulative_reward": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        }
+      },
+      "tasks": {
+        "stand": "DMCHopperStand",
+        "hop-backward": "DMCHopperHopBackward",
+        "flip": "DMCHopperFlip",
+        "flip-backward": "DMCHopperFlipBackward"
+      }
+    },
+    "quadruped": {
+      "file": "quadruped_swm_21446f1_mujoco317.npz",
+      "sha256": "6ae15576f31ee04b59900cfa9ea13f3d34d92fdd13ab2f323419e24ea668d392",
+      "arrays": {
+        "actions": {
+          "shape": [
+            200,
+            2,
+            12
+          ],
+          "dtype": "float64"
+        },
+        "state/qpos": {
+          "shape": [
+            201,
+            2,
+            23
+          ],
+          "dtype": "float64"
+        },
+        "state/qvel": {
+          "shape": [
+            201,
+            2,
+            22
+          ],
+          "dtype": "float64"
+        },
+        "state/time": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "state/warmstart": {
+          "shape": [
+            201,
+            2,
+            22
+          ],
+          "dtype": "float64"
+        },
+        "state/lifecycle/step_count": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "int64"
+        },
+        "state/lifecycle/reset_next_step": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "bool"
+        },
+        "state/rng/keys": {
+          "shape": [
+            201,
+            2,
+            624
+          ],
+          "dtype": "int64"
+        },
+        "state/rng/position": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "int64"
+        },
+        "state/rng/has_gauss": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "bool"
+        },
+        "state/rng/cached_gaussian": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "state/activation": {
+          "shape": [
+            201,
+            2,
+            12
+          ],
+          "dtype": "float64"
+        },
+        "state/physics/gravity/x": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "state/physics/gravity/y": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "state/physics/gravity/z": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "state/physics/agent/torso_density": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "state/physics/agent/foot_back_left_density": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "state/physics/floor/friction": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        },
+        "output/terminated": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "bool"
+        },
+        "output/truncated": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "bool"
+        },
+        "output/observation": {
+          "shape": [
+            200,
+            2,
+            78
+          ],
+          "dtype": "float32"
+        },
+        "output/success": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "output/info/qpos": {
+          "shape": [
+            200,
+            2,
+            23
+          ],
+          "dtype": "float64"
+        },
+        "output/info/qvel": {
+          "shape": [
+            200,
+            2,
+            22
+          ],
+          "dtype": "float64"
+        },
+        "output/info/torso_velocity": {
+          "shape": [
+            200,
+            2,
+            3
+          ],
+          "dtype": "float64"
+        },
+        "task/run/output/reward": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/run/output/score": {
+          "shape": [
+            200,
+            2
+          ],
+          "dtype": "float64"
+        },
+        "task/run/state/task/cumulative_reward": {
+          "shape": [
+            201,
+            2,
+            1
+          ],
+          "dtype": "float64"
+        }
+      },
+      "tasks": {
+        "run": "DMCQuadrupedRun"
+      }
+    }
+  }
+}

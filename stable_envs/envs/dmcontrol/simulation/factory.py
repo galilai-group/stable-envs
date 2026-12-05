@@ -13,6 +13,7 @@ from .batch import DMCBatchAdapter
 from .continuation import CONFIG as CONTINUATION
 from .continuation import CONTINUATION_BATCH, CONTINUATION_FIELDS, DMCContinuationAdapter
 from .first_family import FIRST_FAMILY_BATCH, FIRST_FAMILY_FIELDS, REACHER_FIELDS, FirstFamilyAdapter, ReacherAdapter
+from .goals import VARIANTS, aliased
 from .humanoid import HUMANOID_CONFIG, HUMANOID_FIELDS, DMCHumanoidAdapter, HumanoidBatch
 
 DMCAdapter = FirstFamilyAdapter | ReacherAdapter | DMCAlignedAdapter | DMCContinuationAdapter | DMCHumanoidAdapter
@@ -23,25 +24,43 @@ FACTORIES: dict[str, Callable[..., DMCAdapter]] = {
     "reacher": ReacherAdapter,
     "humanoid": DMCHumanoidAdapter,
 }
+_VARIANT_FACTORIES: dict[str, Callable[[str], Callable[..., DMCAdapter]]] = {
+    "quadruped": lambda key: partial(DMCAlignedAdapter, key),
+    **dict.fromkeys(CONTINUATION, lambda key: partial(DMCContinuationAdapter, key)),
+    "reacher": lambda key: partial(ReacherAdapter, key=key),
+    "humanoid": lambda key: partial(DMCHumanoidAdapter, key=key),
+}
+FACTORIES.update({key: _VARIANT_FACTORIES[domain](key) for key, (domain, _) in VARIANTS.items()})
 #: Full state fields per simulator key.
-FIELDS = {
-    **FIRST_FAMILY_FIELDS,
-    **REACHER_FIELDS,
-    **ALIGNED_FIELDS,
-    **CONTINUATION_FIELDS,
-    "humanoid": HUMANOID_FIELDS,
-}
-ACTION_DIMS = {
-    **dict.fromkeys(FIRST_FAMILY_FIELDS, 1),
-    **dict.fromkeys(REACHER_FIELDS, 2),
-    **{key: cfg["nu"] for key, cfg in ALIGNED.items()},
-    **{key: cfg["nu"] for key, cfg in CONTINUATION.items()},
-    "humanoid": HUMANOID_CONFIG["nu"],
-}
+FIELDS = aliased(
+    {
+        **FIRST_FAMILY_FIELDS,
+        **REACHER_FIELDS,
+        **ALIGNED_FIELDS,
+        **CONTINUATION_FIELDS,
+        "humanoid": HUMANOID_FIELDS,
+    }
+)
+ACTION_DIMS = aliased(
+    {
+        **dict.fromkeys(FIRST_FAMILY_FIELDS, 1),
+        **dict.fromkeys(REACHER_FIELDS, 2),
+        **{key: cfg["nu"] for key, cfg in ALIGNED.items()},
+        **{key: cfg["nu"] for key, cfg in CONTINUATION.items()},
+        "humanoid": HUMANOID_CONFIG["nu"],
+    }
+)
 #: Batch task per simulator key: rewards, observations and info for all environments at once.
-BATCH_TASKS = {**FIRST_FAMILY_BATCH, **ALIGNED_BATCH, **CONTINUATION_BATCH, "humanoid": HumanoidBatch}
+BATCH_TASKS = {
+    **FIRST_FAMILY_BATCH,
+    **ALIGNED_BATCH,
+    **CONTINUATION_BATCH,
+    "humanoid": HumanoidBatch,
+    "humanoid-stand": partial(HumanoidBatch, move_speed=0),
+    "humanoid-run": partial(HumanoidBatch, move_speed=10),
+}
 #: State fields that follow qpos in the compact render row, in order.
-RENDER_KEYS = MODEL_KEYS
+RENDER_KEYS = aliased(MODEL_KEYS)
 
 
 def make_local(domain: str, num_envs: int, device: str | torch.device = "cpu", seed: int = 0) -> DMCAdapter:
@@ -74,6 +93,7 @@ ENVS_PER_THREAD: dict[str, int] = {
     "swimmer-swimmer6": 2,
     "walker": 2,
 }
+ENVS_PER_THREAD = aliased(ENVS_PER_THREAD)
 
 
 def batch_threads(num_envs: int) -> int:

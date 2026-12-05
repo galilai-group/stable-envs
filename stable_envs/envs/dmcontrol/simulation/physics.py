@@ -9,6 +9,7 @@ import numpy as np
 import torch
 
 from ...._core import physics as _physics
+from .goals import aliased, domain_key
 
 
 @dataclass(frozen=True)
@@ -258,6 +259,9 @@ LEAVES: dict[str, tuple[Leaf, ...]] = {
 }
 
 
+LEAVES = aliased(LEAVES)
+
+
 def params(key: str) -> tuple[_physics.Param, ...]:
     return tuple(k for leaf in LEAVES.get(key, ()) for k in leaf.params)
 
@@ -269,7 +273,7 @@ def state_fields(key: str) -> dict:
 @cache
 def compile_options(key: str) -> dict:
     """Cheetah compiles with settotalmass, so a mass change rescales every body."""
-    if key != "cheetah":
+    if domain_key(key) != "cheetah":
         return {}
     import mujoco
     from dm_control.suite import cheetah

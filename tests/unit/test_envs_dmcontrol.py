@@ -1,4 +1,4 @@
-"""The eighteen DM Control cells: package surface, declarations, and the Env contract on CPU."""
+"""The DM Control cells: package surface, declarations, and the Env contract on CPU."""
 
 from __future__ import annotations
 
@@ -35,17 +35,46 @@ PARITY = (
     "DMCPendulumSwingup",
     "DMCPointMassEasy",
     "DMCReacher",
+    "DMCReacherEasy",
+)
+CHEETAH_GOALS = (
+    "DMCCheetahFlip",
+    "DMCCheetahFlipBackward",
+    "DMCCheetahJump",
+    "DMCCheetahLegsUp",
+    "DMCCheetahLieDown",
+    "DMCCheetahRunBack",
+    "DMCCheetahRunBackward",
+    "DMCCheetahRunFront",
+    "DMCCheetahStandBack",
+    "DMCCheetahStandFront",
+)
+HOPPER_TASKS = ("DMCHopperFlip", "DMCHopperFlipBackward", "DMCHopperHopBackward", "DMCHopperStand")
+WALKER_TASKS = (
+    "DMCWalkerArabesque",
+    "DMCWalkerFlip",
+    "DMCWalkerLegsUp",
+    "DMCWalkerLieDown",
+    "DMCWalkerRun",
+    "DMCWalkerStand",
+    "DMCWalkerWalkBackward",
 )
 TRACKCOM = (
     "DMCCheetahRun",
+    *CHEETAH_GOALS,
     "DMCHopperHop",
+    *HOPPER_TASKS,
+    "DMCHumanoidRun",
+    "DMCHumanoidStand",
     "DMCHumanoidWalk",
+    "DMCQuadrupedRun",
     "DMCQuadrupedWalk",
     "DMCSwimmerSwimmer6",
     "DMCWalkerWalk",
+    *WALKER_TASKS,
 )
 ALL = PARITY + TRACKCOM
-CONTINUATION = ("DMCCheetahRun", "DMCHopperHop", "DMCWalkerWalk")
+CONTINUATION = ("DMCCheetahRun", "DMCHopperHop", "DMCWalkerWalk", *CHEETAH_GOALS, *HOPPER_TASKS, *WALKER_TASKS)
 
 WRITTEN_IN = {
     "DMCAcrobotBalance": "acrobot",
@@ -59,12 +88,19 @@ WRITTEN_IN = {
     "DMCPendulumSwingup": "pendulum",
     "DMCPointMassEasy": "point_mass",
     "DMCReacher": "reacher",
+    "DMCReacherEasy": "reacher",
     "DMCCheetahRun": "cheetah",
     "DMCHopperHop": "hopper",
+    "DMCHumanoidRun": "humanoid",
+    "DMCHumanoidStand": "humanoid",
     "DMCHumanoidWalk": "humanoid",
+    "DMCQuadrupedRun": "quadruped",
     "DMCQuadrupedWalk": "quadruped",
     "DMCSwimmerSwimmer6": "swimmer",
     "DMCWalkerWalk": "walker",
+    **dict.fromkeys(CHEETAH_GOALS, "cheetah"),
+    **dict.fromkeys(HOPPER_TASKS, "hopper"),
+    **dict.fromkeys(WALKER_TASKS, "walker"),
 }
 
 
@@ -130,11 +166,12 @@ def test_package_tables_describe_exactly_the_registered_cells():
     assert snv.registry.REGISTRY["DMCManipulatorBringBall"].default_size == 224
     assert not dmc.CPU_UNCERTIFIED
     assert set(dmc.VISUAL_FIDELITY) == set(TRACKCOM)
-    assert set(dmc.TRACKCOM_BASES) == {"DMCQuadrupedWalk", "DMCSwimmerSwimmer6", "DMCHumanoidWalk", *CONTINUATION}
+    assert set(dmc.TRACKCOM_BASES) == set(TRACKCOM)
     from stable_envs.envs.dmcontrol._aligned import DMCAlignedSemantics
     from stable_envs.envs.dmcontrol._continuation import DMCContinuationSemantics
 
-    assert dmc.TRACKCOM_BASES["DMCQuadrupedWalk"] == (DMCAlignedSemantics, dmc._TranscribedQuadrupedModel)
+    for name in ("DMCQuadrupedWalk", "DMCQuadrupedRun"):
+        assert dmc.TRACKCOM_BASES[name] == (DMCAlignedSemantics, dmc._TranscribedQuadrupedModel)
     for name in CONTINUATION:
         assert dmc.TRACKCOM_BASES[name] == (DMCContinuationSemantics,)
 
@@ -171,11 +208,13 @@ def test_declared_provenance_notes_and_cameras():
         assert tuple(getattr(snv.registry.REGISTRY[n], "RENDER_INVARIANT_DIMS", ()) or ()) == want, n
     assert dmc.TRACKCOM_RENDER_FLAGS == {"DMCSwimmerSwimmer6": {"enable_specular": False}}
     assert dmc.SPECULAR_NOTE in snv.registry.REGISTRY["DMCSwimmerSwimmer6"].visual_note
-    assert dmc.QUADRUPED_NOTE in snv.registry.REGISTRY["DMCQuadrupedWalk"].visual_note
+    for n in ("DMCQuadrupedWalk", "DMCQuadrupedRun"):
+        assert dmc.QUADRUPED_NOTE in snv.registry.REGISTRY[n].visual_note
     for n in TRACKCOM:
         assert snv.registry.REGISTRY[n].visual_note.startswith(dmc.VISUAL_NOTE)
     assert {n: snv.registry.REGISTRY[n].CAMERA for n in ALL if snv.registry.REGISTRY[n].CAMERA} == {
-        "DMCQuadrupedWalk": 2
+        "DMCQuadrupedWalk": 2,
+        "DMCQuadrupedRun": 2,
     }
 
 
@@ -259,10 +298,10 @@ def test_render_of_state_checks_only_the_leaves_the_frame_reads(name):
                 env.render(bad)
 
 
-def test_reacher_has_one_public_registration():
-    assert snv.list_envs(family="dmcontrol", domain="reacher") == ["DMCReacher"]
+def test_reacher_registers_hard_as_dmcreacher_and_easy():
+    assert snv.list_envs(family="dmcontrol", domain="reacher") == ["DMCReacher", "DMCReacherEasy"]
     assert snv.info("DMCReacher")["id"] == "dmc-reacher"
-    for name in ("DMCReacherEasy", "DMCReacherHard"):
-        with pytest.raises(KeyError, match="unknown env"):
-            snv.make(name)
-        assert not hasattr(snv, name)
+    assert snv.info("DMCReacherEasy")["reference_id"] == "dm_control/reacher-easy"
+    with pytest.raises(KeyError, match="unknown env"):
+        snv.make("DMCReacherHard")
+    assert not hasattr(snv, "DMCReacherHard")

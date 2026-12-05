@@ -4,6 +4,7 @@ import numpy as np
 
 from ._aligned import DMCAlignedSemantics
 from ._cells import trackcom_cell
+from .simulation.goals import task_arguments
 
 _QUADRUPED_AT = (
     "224 px, camera 2 ('y', trackcom), per-frame MSE over pixels and channels on the 0-255 scale, over "
@@ -15,8 +16,8 @@ _QUADRUPED_AT = (
 _QUADRUPED_AT_MEASURED_WITH = {"mujoco_warp": "3.17.0"}
 
 
-def _transcribed_quadruped_env(seed: int):
-    """Build the registered quadruped model and walk task with scaled actions.
+def _transcribed_quadruped_env(seed: int, speed: float = 0.5):
+    """Build the registered quadruped model and Move task at ``speed`` (walk at 0.5, run at 5) with scaled actions.
 
     Apply registered material, density, friction, and lighting values before
     compilation; vanilla suite.load does not supply this configuration.
@@ -29,7 +30,6 @@ def _transcribed_quadruped_env(seed: int):
     from dm_control.suite import quadruped
     from dm_control.suite.wrappers import action_scale
 
-    speed = 0.5  # _TASK_SPEEDS["walk"]
     xml = quadruped.make_model(floor_size=20 * speed).replace(b'file="./common/', b'file="common/')
     model = mjcf.from_xml_string(
         xml, model_dir=os.path.dirname(quadruped.__file__), assets=quadruped.common.ASSETS or {}
@@ -65,7 +65,7 @@ class _TranscribedQuadrupedModel:
 
     @classmethod
     def _load_env(cls, seed: int):
-        return _transcribed_quadruped_env(seed)
+        return _transcribed_quadruped_env(seed, task_arguments(cls._simulator_key()).get("speed", 0.5))
 
 
 QUADRUPED_NOTE = (
@@ -93,5 +93,23 @@ DMCQuadrupedWalk = trackcom_cell(
     VISUAL_FIDELITY["DMCQuadrupedWalk"],
     note_suffix=QUADRUPED_NOTE,
     bases=(DMCAlignedSemantics, _TranscribedQuadrupedModel),
+    CPU_RENDER_CHUNK=32,
+)
+
+VISUAL_FIDELITY["DMCQuadrupedRun"] = {
+    **VISUAL_FIDELITY["DMCQuadrupedWalk"],
+    # Measured on Walk, whose floor plane is 10 m; Run has the same model with a floor plane of 100 m.
+    "measured_at": "DMCQuadrupedWalk, " + _QUADRUPED_AT,
+}
+
+DMCQuadrupedRun = trackcom_cell(
+    "DMCQuadrupedRun",
+    "quadruped",
+    "run",
+    2,
+    VISUAL_FIDELITY["DMCQuadrupedRun"],
+    note_suffix=QUADRUPED_NOTE,
+    bases=(DMCAlignedSemantics, _TranscribedQuadrupedModel),
+    SIMULATOR="quadruped-run",
     CPU_RENDER_CHUNK=32,
 )

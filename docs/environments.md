@@ -20,7 +20,7 @@ with (
 |---|---:|---|
 | [`classic_control`](environments/classic-control.md) | 5 | `CartPole`, `Pendulum` |
 | [`craftax`](environments/craftax.md) | 4 | `CraftaxClassicPixels`, `CraftaxSymbolic` |
-| [`dmcontrol`](environments/dmcontrol.md) | 17 | `DMCReacher`, `DMCCheetahRun` (`domain="reacher"`, `"cheetah"`, ...) |
+| [`dmcontrol`](environments/dmcontrol.md) | 42 | `DMCReacher`, `DMCCheetahRun` (`domain="reacher"`, `"cheetah"`, ...) |
 | [`fetch`](environments/fetch.md) | 12 | `FetchReach`, `FetchPush`, ... |
 | [`miniworld`](environments/miniworld.md) | 1 | `MiniWorldMovingBlockWorld` |
 | [`mshuman`](environments/mshuman.md) | 1 | `MSHumanLocomotion` |

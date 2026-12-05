@@ -15,6 +15,8 @@ from typing import Protocol
 import numpy as np
 import torch
 
+from .goals import VARIANTS, aliased, goal, goal_reward
+
 _XMAT = {name: i for i, name in enumerate(("xx", "xy", "xz", "yx", "yy", "yz", "zx", "zy", "zz"))}
 
 
@@ -492,8 +494,7 @@ class Hopper(BatchTask):
         from dm_control.suite import hopper
 
         self.stand_height, self.hop_speed = hopper._STAND_HEIGHT, hopper._HOP_SPEED
-        if not self.task._hopping:
-            raise ValueError("only the hopping task is batched")
+        self.hopping = self.task._hopping
 
     def _height(self, s):
         xipos = s.data("xipos")
@@ -504,6 +505,9 @@ class Hopper(BatchTask):
 
     def _reward(self, s):
         standing = _tolerance(self._height(s), (self.stand_height, 2))
+        if not self.hopping:
+            small_control = _tolerance(s.data("ctrl"), margin=1, value_at_margin=0, sigmoid="quadratic").mean(dim=1)
+            return standing * ((small_control + 4) / 5)
         hopping = _tolerance(
             s.data("sensordata")[:, self.speed],
             bounds=(self.hop_speed, float("inf")),
@@ -644,6 +648,17 @@ class Humanoid(BatchTask):
         )
 
 
+def _goal_task(key: str, base: type[BatchTask]) -> type[BatchTask]:
+    """The device task of goal variant ``key``: ``base`` with the goal's reward of its task quantities."""
+
+    class GoalTask(base):
+        def _reward(self, s):
+            return goal_reward(key, self.info(s)[1], _tolerance)
+
+    GoalTask.__name__ = GoalTask.__qualname__ = f"{base.__name__}[{key}]"
+    return GoalTask
+
+
 #: Batched task per simulator key.
 TASKS: dict[str, type[BatchTask]] = {
     "acrobot": Acrobot,
@@ -664,10 +679,12 @@ TASKS: dict[str, type[BatchTask]] = {
     "walker": Walker,
     "humanoid": Humanoid,
 }
+TASKS = aliased(TASKS)
+TASKS.update({key: _goal_task(key, TASKS[key]) for key in VARIANTS if goal(key) is not None})
 
 
 def bind_task(key: str, source_env) -> BatchTask:
-    """Bind one of the 17 registered simulator keys to its source model and task."""
+    """Bind a registered simulator key to its source model and task."""
     try:
         task_type = TASKS[key]
     except KeyError:

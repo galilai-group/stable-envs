@@ -84,10 +84,13 @@ def frozen_from_canonical(name: str) -> str:
 
 
 def class_for_frozen_cell(name: str) -> type[Env] | None:
-    """Look up a registered class by class name or frozen-matrix cell spelling."""
+    """Look up a registered class by frozen-matrix cell spelling or class name.
+
+    A frozen spelling wins: ``DMCHumanoidStand`` is the frozen cell of ``DMCHumanoidWalk`` and also a class name.
+    """
     from stable_envs.registry import REGISTRY
 
-    return REGISTRY.get(name) or REGISTRY.get(canonical_from_frozen(name))
+    return REGISTRY.get(canonical_from_frozen(name)) or REGISTRY.get(name)
 
 
 def canonical_names(name: str) -> tuple[str, ...]:
@@ -104,5 +107,4 @@ def canonical_names(name: str) -> tuple[str, ...]:
 
 def swm_ids_for_class(name: str) -> tuple[str, ...]:
     """stable-worldmodel ids whose frozen cells name this class, under either spelling."""
-    frozen = frozen_from_canonical(name)
-    return tuple(sorted(i for i, cells in SWM_IDS.items() if name in cells or frozen in cells))
+    return tuple(sorted(i for i, cells in SWM_IDS.items() if any(canonical_from_frozen(c) == name for c in cells)))

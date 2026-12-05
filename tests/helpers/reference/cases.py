@@ -8,6 +8,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from tests.helpers.reference.dmc_tasks import CORPORA, SUITE_MODELS
+
+CORPUS_CLASSES = tuple(name for names in CORPORA.values() for name in names)
+
 
 @dataclass(frozen=True, order=True)
 class CaseKey:
@@ -58,6 +62,10 @@ _NAVIGATION = "tests/integration/test_native_navigation_oracle.py::test_frozen_n
 _DMC_SUITE = "tests/unit/test_dmc_sibling_tasks.py::test_cell_matches_the_source_task_and_restores_into_a_fresh_env"
 _DMC_SWM_CELL = "tests/unit/test_dmc_sibling_tasks.py::test_swm_cell_matches_the_suite_task"
 _DMC_CORPUS = "tests/unit/test_dmc_oracle_replay.py::test_adapter_replays_every_recorded_step_from_restored_states"
+_DMC_VARIANT_SUITE = "tests/unit/test_dmc_task_variants.py::test_suite_task_matches_dm_control_over_an_episode"
+_DMC_VARIANT_CORPUS = (
+    "tests/unit/test_dmc_task_variants.py::test_variant_replays_every_recorded_step_from_restored_states"
+)
 _MAZE = "tests/integration/test_ogbench_semantics.py::test_every_maze_cell_matches_the_official_env"
 _MAZES = tuple(
     f"{agent}Maze{size}{task}"
@@ -92,6 +100,8 @@ ORIGINAL_GATES: dict[str, str] = {
         ("DMCBallInCupCatch", "DMCFingerTurnHard", "DMCManipulatorBringBall", "DMCQuadrupedWalk", "DMCWalkerWalk"),
         _DMC_CORPUS,
     ),
+    **dict.fromkeys(CORPUS_CLASSES, _DMC_VARIANT_CORPUS),
+    **dict.fromkeys(SUITE_MODELS, _DMC_VARIANT_SUITE),
     **dict.fromkeys(
         (
             "DMCCartpoleBalance",
