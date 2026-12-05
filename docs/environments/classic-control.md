@@ -18,6 +18,22 @@ CartPole and Acrobot run with the core install. MountainCar, MountainCarContinuo
 
 Each class keeps Gymnasium's actions, rewards and termination, and [Classes](#classes) describes them task by task.
 
+Each class takes the options of the Gymnasium environment's constructor, with Gymnasium's names and defaults. Every simulation backend applies them.
+
+| Class | Argument | Default | Effect |
+|---|---|---|---|
+| CartPole | `sutton_barto_reward` | `False` | `True` gives 0 for each step and -1 for each step that ends the episode or follows its end. `False` gives +1 for each step up to the end of the episode. |
+| Pendulum | `g` | `10.0` | Gravity. It is the default of the `physics.g` variation leaf. |
+| MountainCar, MountainCarContinuous | `goal_velocity` | `0.0` | The episode ends when the car is at the flag with this velocity or more. On MountainCarContinuous, the step that ends the episode also gives the reward of 100. |
+
+The `max_episode_steps` argument of every class is the time limit that `gymnasium.make` adds. An episode is truncated after this number of steps. `None` (default) keeps the limit of the registered Gymnasium id: 500 for CartPole and Acrobot, 200 for Pendulum and MountainCar, and 999 for MountainCarContinuous. The Gymnasium ids `CartPole-v0` and `CartPole-v1` differ only in this limit and in the reward threshold, so `CartPole-v0` is `snv.CartPole(max_episode_steps=200)`. stable-envs does not keep the reward threshold.
+
+```python
+# gymnasium.make("CartPole-v0", sutton_barto_reward=True)
+with snv.CartPole(num_envs=8, device="cpu", max_episode_steps=200, sutton_barto_reward=True) as env:
+    print(env.max_episode_steps, env.gymnasium_options)  # 200 {'sutton_barto_reward': True}
+```
+
 ## Simulation
 
 The `simulation_backend` argument selects how the batch steps:
@@ -68,7 +84,15 @@ with snv.CartPole(num_envs=4, device="cpu") as env:
 
 ## Variation
 
-The `physics/` fields of the [state](../terms.md#state) hold the physical constants of each environment, for example gravity and masses, and the [variation](../terms.md#variation) can change them. Each class has `physics.*` leaves for these constants, a color leaf for each part of the scene and `rendering.antialias`.
+The `physics/` fields of the [state](../terms.md#state) hold the physical constants of each environment, for example gravity and masses, and the [variation](../terms.md#variation) can change them. Each class has `physics.*` leaves for these constants, a color leaf for each part of the scene and `rendering.antialias`. Pendulum's `arrow.color` sets the color of the torque arrow. Its default, black, gives Gymnasium's pixels.
+
+`reset` samples and sets the `physics.*` leaves and the color leaves of each environment for one episode. `options["variation"]` names the leaves to sample. `"all"` names all of these leaves, and the name of a group, for example `"cart"`, `"flag"` or `"physics"`, names the leaves of that group. `options["variation_values"]` sets leaves to values for the batch or for each row. Each row samples from its own seed, and each leaf from its own stream of that seed, so a row with a seed gets the same values as in a reset of every row with that seed. `rendering.antialias` does not change at reset.
+
+```python
+with snv.MountainCar(num_envs=4, device="cpu") as env:
+    env.reset(seed=0, options={"variation": ["all"]})
+    env.reset(seed=1, options={"variation": ["flag"], "variation_values": {"car.color": [255, 0, 0]}})
+```
 
 ## Classes
 
