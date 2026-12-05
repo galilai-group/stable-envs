@@ -52,7 +52,10 @@ def test_all_38_frozen_swm_ids_join_the_same_canonical_classes():
             cls = class_for_frozen_cell(class_name)
             if cls is not None:
                 assert getattr(snv, cls.__name__) is cls
-                if class_name != cls.__name__:
+                if class_name in registry.REGISTRY:
+                    # DMCHumanoidStand spells DMCHumanoidWalk in the frozen matrix and is now dm_control's Stand.
+                    assert class_name == cls.__name__ or registry._resolve(class_name) is not cls
+                elif class_name != cls.__name__:
                     with pytest.raises(KeyError):
                         registry._resolve(class_name)
         if len(class_names) == 1:

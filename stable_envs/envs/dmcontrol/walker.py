@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from ._cells import trackcom_cell
+from ._cells import goal_cell, trackcom_cell
 from ._continuation import DMCContinuationSemantics
 
 VISUAL_FIDELITY: dict[str, dict] = {
@@ -26,4 +26,56 @@ DMCWalkerWalk = trackcom_cell(
     0,
     VISUAL_FIDELITY["DMCWalkerWalk"],
     bases=(DMCContinuationSemantics,),
+)
+
+_BASES = (DMCContinuationSemantics,)
+# Another task changes only the reward; the frame of a State is the one DMCWalkerWalk draws.
+_WALK = VISUAL_FIDELITY["DMCWalkerWalk"]
+
+DMCWalkerStand = trackcom_cell("DMCWalkerStand", "walker", "stand", 0, _WALK, bases=_BASES, SIMULATOR="walker-stand")
+DMCWalkerRun = trackcom_cell("DMCWalkerRun", "walker", "run", 0, _WALK, bases=_BASES, SIMULATOR="walker-run")
+DMCWalkerWalkBackward = goal_cell(
+    "DMCWalkerWalkBackward",
+    "walker",
+    "walk_backward",
+    "walk-backward",
+    "The walker walks backward at 1 m/s and keeps its torso upright.",
+    _WALK,
+    _BASES,
+)
+DMCWalkerArabesque = goal_cell(
+    "DMCWalkerArabesque",
+    "walker",
+    "arabesque",
+    "arabesque",
+    "The walker stands on its left foot with its right foot above 1 m and its torso tilted.",
+    _WALK,
+    _BASES,
+)
+DMCWalkerLieDown = goal_cell(
+    "DMCWalkerLieDown",
+    "walker",
+    "lie_down",
+    "lie_down",
+    "The walker lies down. The reward needs the torso and the thighs below 0.08 m.",
+    _WALK,
+    _BASES,
+)
+DMCWalkerLegsUp = goal_cell(
+    "DMCWalkerLegsUp",
+    "walker",
+    "legs_up",
+    "legs_up",
+    "The walker lies on its back with its feet above 1.1 m.",
+    _WALK,
+    _BASES,
+)
+DMCWalkerFlip = goal_cell(
+    "DMCWalkerFlip",
+    "walker",
+    "flip",
+    "flip",
+    "The walker stands upside down. The reward needs the feet above 1.1 m and the thighs above 1 m.",
+    _WALK,
+    _BASES,
 )

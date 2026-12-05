@@ -1,6 +1,6 @@
 # DM Control
 
-The [DeepMind Control Suite](https://github.com/google-deepmind/dm_control) ([Tassa et al., 2018](https://arxiv.org/abs/1801.00690)) is a set of continuous control tasks, from a pendulum swing-up to a walking humanoid, and stable-envs has 17 of them as classes. dm_control builds, resets and restores each task. On CPU, MuJoCo steps the suite's own models in float64, and on CUDA, MuJoCo Warp steps them in float32. stable-envs ray casters draw the [frames](../terms.md#frame), except for the body-tracking tasks on CUDA, which MJWarp draws.
+The [DeepMind Control Suite](https://github.com/google-deepmind/dm_control) ([Tassa et al., 2018](https://arxiv.org/abs/1801.00690)) is a set of continuous control tasks, from a pendulum swing-up to a walking humanoid. stable-envs has 24 of its tasks as classes, and 18 goals that stable-worldmodel defines on the Cheetah, Walker and Hopper models (see [Goals](#goals)). dm_control builds, resets and restores each task. On CPU, MuJoCo steps the suite's own models in float64, and on CUDA, MuJoCo Warp steps them in float32. stable-envs ray casters draw the [frames](../terms.md#frame), except for the body-tracking tasks on CUDA, which MJWarp draws.
 
 ```python
 # needs the dmcontrol extra
@@ -24,6 +24,10 @@ These classes default to `device="cuda"`; pass `device="cpu"` on a machine witho
 Each action dimension drives one actuator of the model, in the order of the MuJoCo model. Actions lie in [-1, 1] and are rescaled to each actuator's control range. Each `step` applies the action for two control steps of the task and returns the sum of their rewards, each in [0, 1]. Ball in cup defines a success criterion: `success` is 1 when the ball is in the cup. `DMCReacherQPosMatch` ends an episode when the joint angles reach a target (see [DMCReacherQPosMatch](#dmcreacherqposmatch)).
 
 `env.source_info(state)` gives dm_control's observation dict for each row of a state, with the keys of the task's `get_observation`, such as `position` and `velocity`. It also gives the info of a step: `qpos`, `qvel`, `score` (the summed reward divided by 1000) and, where `step` gives them, `success` and the other info keys. A key that is in both dicts has the same value in both. `source_info` reads only the state. The acceleration sensors (`touch`, `imu` and `force_torque`) are the values at the positions and velocities of the state, as dm_control computes them after a reset. After a step, dm_control gives the values from the start of the last physics step, and the `observation` output of `step` has those values.
+
+### Goals
+
+stable-worldmodel adds goals to three dm_control domains in its `custom_tasks` modules, which it adapted from [Newt](https://github.com/nicklashansen/newt). A goal class keeps the model, reset, observation, episode length and variation of the class of its domain (`DMCCheetahRun`, `DMCWalkerWalk` or `DMCHopperHop`), and the reward is the goal's. The `reference_id` of a goal class is `stable_worldmodel/<domain>-<goal>`, with the name of the goal in stable-worldmodel. The other new tasks, such as `DMCHumanoidStand` and `DMCReacherEasy`, are dm_control's own tasks. Each task has its own [state](../terms.md#state) key, such as `dmc_cheetah_flip`, so a state of one task does not load into the class of another task.
 
 ## Simulation
 
@@ -50,7 +54,7 @@ Read a field with `snv.get_field(state, "qpos")`, and write a field with `snv.se
 | `"auto"` (default) | native MuJoCo | native MuJoCo, with state and outputs on CUDA |
 | `"native"` | native MuJoCo | native MuJoCo on CPU, with state and outputs on CUDA |
 | `"mjwarp"` | error | MuJoCo Warp |
-| `"mjx"` | error | JAX/MJX, `DMCReacher` only |
+| `"mjx"` | error | JAX/MJX, `DMCReacher` and `DMCReacherEasy` only |
 
 `"mjwarp"` and `"mjx"` raise an error without CUDA or without the GPU dependencies. `"auto"` steps on native MuJoCo on every device. The default is the same at every batch size, so a seed gives the same trajectory at every batch size ([Physics backends](../performance-tuning.md#physics-backends)). Native MuJoCo computes in float64 and MuJoCo Warp in float32, so the two backends can give different trajectories. Pass `simulation_backend="mjwarp"` to step large CUDA batches on the GPU.
 
@@ -139,7 +143,7 @@ env = snv.DMCCartpoleSwingup(num_envs=1024, device="cuda", backend="mjwarp", ren
 
 ## Variation
 
-Every class has `material.*`, `floor.color` and `light.*` [variation leaves](../tutorials/variation.md). Twelve tasks have `camera.fovy_scale`, and most have `gravity.*` and `agent.*` leaves, such as body densities or the cart mass. Cheetah, Hopper, Humanoid, Quadruped and Walker also vary `floor.friction`. `env.physics_variation_leaves` lists the leaves the simulator reads as physics.
+Every class has `material.*`, `floor.color` and `light.*` [variation leaves](../tutorials/variation.md). The twelve classes with a fixed camera have `camera.fovy_scale`, and most have `gravity.*` and `agent.*` leaves, such as body densities or the cart mass. Cheetah, Hopper, Humanoid, Quadruped and Walker also vary `floor.friction`. `env.physics_variation_leaves` lists the leaves the simulator reads as physics.
 
 `light.diffuse_scale` multiplies the diffuse color of each light of the model, and the result is clipped to [0, 1]. The range of the leaf is [0, 1.8]. At 0, the lights give no diffuse light.
 
@@ -187,6 +191,67 @@ A planar biped runs forward. The reward increases with the forward speed, up to 
 
 <!-- env: DMCCheetahRun -->
 
+The goal classes below use the same model and reset as DMCCheetahRun. A height is the height of a body above the floor, and the angular momentum is that of the torso about the y axis.
+
+#### DMCCheetahRunBackward
+
+The cheetah runs backward (goal `run-backward`). The reward increases with the backward speed, up to 10 m/s.
+
+<!-- env: DMCCheetahRunBackward -->
+
+#### DMCCheetahStandFront
+
+The cheetah stands on its front foot (goal `stand-front`). Five sixths of the reward are for a mean height of the torso and the back foot of 1.2 m or more. One sixth is for a horizontal speed of 0.
+
+<!-- env: DMCCheetahStandFront -->
+
+#### DMCCheetahStandBack
+
+The cheetah stands on its back foot (goal `stand-back`). The reward is that of DMCCheetahStandFront with the front foot in place of the back foot.
+
+<!-- env: DMCCheetahStandBack -->
+
+#### DMCCheetahJump
+
+The cheetah jumps (goal `jump`). The reward is the mean of the DMCCheetahStandFront and DMCCheetahStandBack rewards.
+
+<!-- env: DMCCheetahJump -->
+
+#### DMCCheetahRunFront
+
+The cheetah runs forward on its front foot (goal `run-front`). The reward is for the torso and the back foot at 1.2 m or more, and it increases with the forward speed, up to 5 m/s.
+
+<!-- env: DMCCheetahRunFront -->
+
+#### DMCCheetahRunBack
+
+The cheetah runs forward on its back foot (goal `run-back`). The reward is that of DMCCheetahRunFront with the front foot in place of the back foot.
+
+<!-- env: DMCCheetahRunBack -->
+
+#### DMCCheetahLieDown
+
+The cheetah lies down (goal `lie-down`). The reward is for the torso and the mean height of the feet at 0.25 m or less.
+
+<!-- env: DMCCheetahLieDown -->
+
+#### DMCCheetahLegsUp
+
+The cheetah lies on its back with its legs up (goal `legs-up`). Five sixths of the reward are for the torso at 0.25 m or less. One sixth is for the torso and the back foot at 1.2 m or more.
+
+<!-- env: DMCCheetahLegsUp -->
+
+#### DMCCheetahFlip
+
+The cheetah turns forward flips (goal `flip`). Two thirds of the reward increase with the forward angular momentum of the torso, up to 8. One third is for a forward speed of 0 or more.
+
+<!-- env: DMCCheetahFlip -->
+
+#### DMCCheetahFlipBackward
+
+The cheetah turns backward flips (goal `flip-backward`). The reward is that of DMCCheetahFlip in the backward direction.
+
+<!-- env: DMCCheetahFlipBackward -->
 ### Finger
 
 #### DMCFingerSpin
@@ -215,13 +280,50 @@ A planar one-legged body hops forward. The reward needs an upright torso and for
 
 <!-- env: DMCHopperHop -->
 
+#### DMCHopperStand
+
+The hopper stands upright with small actions. This is dm_control's `hopper-stand`.
+
+<!-- env: DMCHopperStand -->
+
+The goal classes below use the same model and reset as `DMCHopperHop`.
+
+#### DMCHopperHopBackward
+
+The hopper hops backward (goal `hop-backward`). The reward is for the torso 0.6 m to 2 m above the foot and a backward speed of 1 m/s or more.
+
+<!-- env: DMCHopperHopBackward -->
+
+#### DMCHopperFlip
+
+The hopper turns forward flips (goal `flip`). The reward increases with the forward angular momentum of the torso, up to 5.
+
+<!-- env: DMCHopperFlip -->
+
+#### DMCHopperFlipBackward
+
+The hopper turns backward flips (goal `flip-backward`). The reward increases with the backward angular momentum of the torso, up to 5.
+
+<!-- env: DMCHopperFlipBackward -->
 ### Humanoid
+
+#### DMCHumanoidStand
+
+The humanoid stands upright and does not move. This is dm_control's `humanoid-stand`.
+
+<!-- env: DMCHumanoidStand -->
 
 #### DMCHumanoidWalk
 
 A humanoid with 21 joints walks forward at 1 m/s.
 
 <!-- env: DMCHumanoidWalk -->
+
+#### DMCHumanoidRun
+
+The humanoid runs at 10 m/s. This is dm_control's `humanoid-run`.
+
+<!-- env: DMCHumanoidRun -->
 
 ### Manipulator
 
@@ -255,13 +357,25 @@ A body with four legs walks forward.
 
 <!-- env: DMCQuadrupedWalk -->
 
+#### DMCQuadrupedRun
+
+The quadruped runs forward at 5 m/s, on a floor of 100 m. This is dm_control's `quadruped-run`.
+
+<!-- env: DMCQuadrupedRun -->
+
 ### Reacher
 
 #### DMCReacher
 
-A planar arm with two links moves its fingertip to a random target. It also has an MJX backend; see [Physics backends](#physics-backends).
+A planar arm with two links moves its fingertip to a random target. This is dm_control's `reacher-hard`. It also has an MJX backend; see [Physics backends](#physics-backends).
 
 <!-- env: DMCReacher -->
+
+#### DMCReacherEasy
+
+This task is the same as DMCReacher with a larger target: dm_control's `reacher-easy`. It also has the MJX backend.
+
+<!-- env: DMCReacherEasy -->
 
 #### DMCReacherQPosMatch
 
@@ -279,12 +393,55 @@ A planar swimmer with six links swims to a target in a viscous fluid.
 
 ### Walker
 
+#### DMCWalkerStand
+
+The walker stands with its torso upright. This is dm_control's `walker-stand`.
+
+<!-- env: DMCWalkerStand -->
+
 #### DMCWalkerWalk
 
 A planar biped walks forward at 1 m/s and keeps its torso upright.
 
 <!-- env: DMCWalkerWalk -->
 
+#### DMCWalkerRun
+
+The walker runs forward at 8 m/s and keeps its torso upright. This is dm_control's `walker-run`.
+
+<!-- env: DMCWalkerRun -->
+
+The goal classes below use the same model and reset as `DMCWalkerWalk`.
+
+#### DMCWalkerWalkBackward
+
+The walker walks backward at 1 m/s and keeps its torso upright (goal `walk-backward`). The reward is that of DMCWalkerWalk in the backward direction.
+
+<!-- env: DMCWalkerWalkBackward -->
+
+#### DMCWalkerArabesque
+
+The walker does an arabesque (goal `arabesque`). The reward is for the torso at 1 m or more, the left foot at 0.08 m or less, the right foot at 1 m or more and a torso that points down.
+
+<!-- env: DMCWalkerArabesque -->
+
+#### DMCWalkerLieDown
+
+The walker lies down (goal `lie_down`). The reward is for the torso and the mean height of the thighs at 0.08 m or less and a torso that points down.
+
+<!-- env: DMCWalkerLieDown -->
+
+#### DMCWalkerLegsUp
+
+The walker lies on its back with its legs up (goal `legs_up`). The reward is that of DMCWalkerLieDown, with a term for a mean height of the feet of 1.1 m or more.
+
+<!-- env: DMCWalkerLegsUp -->
+
+#### DMCWalkerFlip
+
+The walker stands upside down (goal `flip`). The reward is for a mean height of the feet of 1.1 m or more and a mean height of the thighs of 1 m or more.
+
+<!-- env: DMCWalkerFlip -->
 ## Limitations
 
 - The body-tracking frames differ from MuJoCo's by a [measured amount](../environments.md#comparison-with-the-upstream-library).

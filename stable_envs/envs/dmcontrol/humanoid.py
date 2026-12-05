@@ -40,3 +40,25 @@ and render placement; simulation runs on CPU.
 Rendered with MJWarp on CUDA or cpu3d on CPU, so pixels approximate the source rasterizer;
 see visual_note and visual_fidelity.
 """
+
+# Another task changes only the reward; the frame of a State is the one DMCHumanoidWalk draws.
+DMCHumanoidStand = trackcom_cell(
+    "DMCHumanoidStand",
+    "humanoid",
+    "stand",
+    0,
+    VISUAL_FIDELITY["DMCHumanoidWalk"],
+    bases=(DMCHumanoidSemantics,),
+    SIMULATOR="humanoid-stand",
+    CPU_RENDER_CHUNK=4,
+)
+DMCHumanoidRun = trackcom_cell(
+    "DMCHumanoidRun",
+    "humanoid",
+    "run",
+    0,
+    VISUAL_FIDELITY["DMCHumanoidWalk"],
+    bases=(DMCHumanoidSemantics,),
+    SIMULATOR="humanoid-run",
+    CPU_RENDER_CHUNK=4,
+)

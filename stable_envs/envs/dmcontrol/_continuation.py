@@ -5,8 +5,8 @@ from .simulation.continuation import _make_env
 
 
 class DMCContinuationSemantics(DelegatedSemantics):
-    """Cheetah, Hopper and Walker on CPU dm_control environments."""
+    """Cheetah, Hopper and Walker, and their other tasks, on CPU dm_control environments."""
 
     @classmethod
     def _load_env(cls, seed: int):
-        return _make_env(cls.DOMAIN, seed)
+        return _make_env(cls._simulator_key(), seed)

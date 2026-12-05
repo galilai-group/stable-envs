@@ -1,4 +1,5 @@
-"""The 17 DeepMind Control Suite tasks, with MuJoCo physics and batched renderers (``dmcontrol`` extra)."""
+"""DeepMind Control Suite tasks and the goals stable-worldmodel adds to them, with MuJoCo physics and batched
+renderers (``dmcontrol`` extra)."""
 
 import importlib
 

@@ -59,3 +59,15 @@ DMCReacher.__doc__ = """Reacher with native float64 CPU or float32 MuJoCo Warp/M
 The default ``simulation_backend="auto"`` uses native physics on every device; on CUDA, one copy moves its results to
 the device. ``"native"``, ``"mjwarp"`` and ``"mjx"`` select explicitly. ``device`` controls output and rendering.
 """
+
+# The registered target alternatives at Easy's size.
+_EASY_TARGET_RADIUS = 0.05
+
+DMCReacherEasy = parity_cell(
+    "DMCReacherEasy",
+    "reacher",
+    "easy",
+    bases=(_ReacherSemantics,),
+    SHAPE_CHOICES={"target": ((R3.BOX, (_EASY_TARGET_RADIUS,) * 3), (R3.SPHERE, (_EASY_TARGET_RADIUS, 0.0, 0.0)))},
+    SIMULATOR="reacher-easy",
+)

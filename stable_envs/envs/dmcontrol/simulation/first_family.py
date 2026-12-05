@@ -7,6 +7,7 @@ import torch
 
 from . import physics as _physics
 from .batch import XZ, ZZ, scalar_tolerance, tolerance
+from .goals import task_arguments
 from .instances import DMCInstances
 from .registered import compile_physics, normalized, source_model
 from .state import core_fields
@@ -144,8 +145,11 @@ class PendulumBatch:
         return None
 
 
-def _make_reacher(seed):
-    """Construct Reacher with the registered model and action scaling."""
+def _make_reacher(seed, target_size=0.015):
+    """Construct Reacher with the registered model and action scaling.
+
+    ``target_size`` is 0.015 for Hard and 0.05 for Easy.
+    """
     from dm_control.rl import control
     from dm_control.suite import reacher
 
@@ -154,7 +158,7 @@ def _make_reacher(seed):
     model.find("geom", "arm").density = 1000.0
     model.find("geom", "finger").density = 1000.0
     model.find("geom", "target").type = "sphere"
-    model.find("geom", "target").size = np.array([0.015], np.float32)
+    model.find("geom", "target").size = np.array([target_size], np.float32)
     # Apply registered appearance defaults before compiling the model.
     model.find("texture", "grid").rgb1 = [0.1, 0.2, 0.3]
     model.find("texture", "grid").rgb2 = [0.2, 0.3, 0.4]
@@ -162,15 +166,16 @@ def _make_reacher(seed):
     model.find("material", "target").rgba = np.r_[np.array([0.6, 0.3, 0.3], np.float32), 0.0]
     model.find("light", "light").diffuse = 0.7 * np.ones(3, np.float32)
     physics = compile_physics(reacher.Physics, model, "reacher.xml")
-    task = reacher.Reacher(target_size=0.015, random=seed)
+    task = reacher.Reacher(target_size=target_size, random=seed)
     return normalized(control.Environment(physics, task, time_limit=20))
 
 
 class ReacherAdapter(DMCInstances):
     """Reacher environments; state includes the target, which an implicit reset redraws."""
 
-    def __init__(self, num_envs, device="cpu", seed=0):
-        super().__init__("reacher", num_envs, device, seed, _make_reacher, _REACHER_CORE)
+    def __init__(self, num_envs, device="cpu", seed=0, key="reacher"):
+        make = partial(_make_reacher, **task_arguments(key))
+        super().__init__(key, num_envs, device, seed, make, _REACHER_CORE)
 
 
 class ReacherBatch:
@@ -202,4 +207,5 @@ FIRST_FAMILY_BATCH = {
     "cartpole": partial(CartpoleBatch, sparse=True),
     "cartpole-balance": partial(CartpoleBatch, sparse=False),
     "reacher": ReacherBatch,
+    "reacher-easy": ReacherBatch,
 }
