@@ -4,7 +4,7 @@ import copy
 
 import numpy as np
 import torch
-from tensordict import TensorDict
+from tensordict import TensorDict, TensorDictBase
 
 from ..._core.style import StyleTensor
 from ..._core.tensordicts import stack_leaves
@@ -27,6 +27,8 @@ _EXECUTION_MODES = {
 
 #: The full State leaf of the RenderState pose rows, which are its first 13 values.
 POSE_KEY = ("current", "wrapper", "state")
+#: The info flags of the source step, which stay set until the next reset.
+INFO_FLAGS = ("out_of_bounds", "fatal_collision", "env_complete")
 
 
 class PyFlytRocketLanding(frozen.PyFlytRocketLanding):
@@ -311,7 +313,7 @@ class PyFlytRocketLanding(frozen.PyFlytRocketLanding):
         return values
 
     def _style_of(self, rgba):
-        style = torch.zeros((self.B, 16), dtype=torch.float32, device=rgba.device)
+        style = torch.zeros((rgba.shape[0], 16), dtype=torch.float32, device=rgba.device)
         # Renderer style is alphabetical, not source/corpus order.
         layout = frozen.style_layout()
         for index, name in enumerate(frozen.CORPUS_STYLE_PATHS[:5]):
@@ -321,6 +323,90 @@ class PyFlytRocketLanding(frozen.PyFlytRocketLanding):
             rgba[:, 5], torch.tensor(frozen.IGNITION_RGBA, device=rgba.device, dtype=rgba.dtype)
         ).all(-1)
         return style
+
+    def _check_full_state(self, state, owner):
+        """Raise unless ``state`` has the leaves, shapes and dtypes of a State of this simulation backend."""
+        fields = self._simulator.fields
+        if not isinstance(state, TensorDictBase) or set(state.keys(True, True)) != set(fields):
+            raise TypeError(
+                f"{type(self).__name__}.{owner} needs a full State of simulation_backend={self.simulation_backend!r} "
+                "from get_state, reset or step"
+            )
+        if state.ndim != 1 or state.batch_size[0] < 1:
+            raise ValueError(f"{type(self).__name__}.{owner} needs a State with batch size (N,)")
+        n = state.batch_size[0]
+        for key, (shape, dtype) in fields.items():
+            if state[key].shape != (n, *shape) or state[key].dtype != dtype:
+                raise ValueError(f"Invalid Rocket State leaf: {key}")
+
+    def source_info(self, state):
+        """Return the info of the source step and the observation for each batch row of ``state``.
+
+        ``out_of_bounds``, ``fatal_collision`` and ``env_complete`` are the ``(N,)`` bool flags of the task's step
+        info. The task sets a flag during an episode and clears it only at the next reset, so after a reset all
+        three are false. ``observation`` is the ``(N, 30)`` float64 observation that the task's ``reset`` and
+        ``step`` return: angular velocity, quaternion, linear velocity, position, action, the nine auxiliary values
+        and the pad contact. The task's info also holds ``goal``, its goal image; ``goal_render_state`` gives that
+        scene.
+        """
+        from ..._core.tensordicts import host_arrays_tensordict
+
+        self._check_open("source_info")
+        self._check_full_state(state, "source_info")
+        observation = state[POSE_KEY]
+        if not bool(torch.isfinite(observation).all()):
+            raise ValueError("Invalid Rocket State leaf: " + "/".join(POSE_KEY))
+        columns = getattr(self._simulator, "_columns", None)
+        values = {"observation": observation.detach().cpu().numpy()}
+        for name in INFO_FLAGS:
+            if columns is None:
+                flag = state["current", "info", name]
+            else:
+                group, start, _ = columns[name]
+                flag = state["physics", group][:, start]
+            values[name] = flag.detach().cpu().numpy().astype(np.bool_)
+        return host_arrays_tensordict(values, int(state.batch_size[0]), self.device)
+
+    def goal_render_state(self, state, *, size=None, supersample=None):
+        """Return a RenderState of the task's goal image for each batch row of ``state``.
+
+        The task's reset draws its goal image with the rocket upright at ``(0, 0, 1.5)`` above the pad, with the
+        colours of the reset and the flame off, from the rocket's camera at that pose. The RenderState holds that
+        scene with the colours of ``state``. ``render`` draws the result, and ``set_state`` refuses it.
+        """
+        from .simulation.numba_batch import default_rgba
+        from .simulation.task import GOAL_POSITION
+
+        self._check_open("goal_render_state")
+        self._check_full_state(state, "goal_render_state")
+        n, device = int(state.batch_size[0]), self.device
+        rgba = state["render", "rgba"].to(device=device, dtype=torch.float64).clone()
+        if not bool(torch.isfinite(rgba).all()) or (rgba < 0).any() or (rgba > 1).any():
+            raise ValueError("Rocket render/rgba must lie in [0, 1]")
+        rgba[:, 5] = torch.as_tensor(default_rgba()[5], dtype=torch.float64, device=device)
+        pose = torch.tensor([*GOAL_POSITION, 0.0, 0.0, 0.0, 1.0], dtype=torch.float64, device=device)
+        bodies = torch.zeros((n, 3, 7), dtype=torch.float64, device=device)
+        bodies[..., 6] = 1.0
+        bodies[:, 1] = pose
+        bodies[:, 2, :3] = torch.as_tensor(frozen.PAD_POS, dtype=torch.float64, device=device)
+        rows = torch.zeros((n, 13), dtype=torch.float32, device=device)
+        rows[:, 3:7] = pose[3:].to(torch.float32)
+        rows[:, 10:13] = pose[:3].to(torch.float32)
+        style = self._style_of(rgba)
+        style[:, frozen.style_layout()["flame.ignited"][0]] = 0
+        sizes = {
+            "size": self.size if size is None else size,
+            "supersample": self.ss if supersample is None else supersample,
+        }
+        result = {
+            ("renderer", "pose"): rows,
+            ("renderer", "style"): style,
+            ("renderer", "source_pose"): bodies,
+            ("renderer", "camera_pose"): pose.expand(n, 7).clone(),
+            ("renderer", "rgba"): rgba,
+            **{("renderer", k): torch.full((n,), int(v), dtype=torch.int64, device=device) for k, v in sizes.items()},
+        }
+        return TensorDict(result, [n], device=device)
 
     def to_render_state(self, state=None, *, size=None, supersample=None):
         from . import render as rocket_render

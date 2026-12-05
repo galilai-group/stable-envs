@@ -237,6 +237,10 @@ class RocketAdapter(SimulatorAdapter):
                 **({"state": self.get_state()} if capture_state else {}),
                 reward=torch.tensor([r[1] for r in results], dtype=torch.float64, device=self.device),
                 success=torch.tensor([r[4]["env_complete"] for r in results], dtype=torch.bool, device=self.device),
+                **{
+                    name: torch.tensor([r[4][name] for r in results], dtype=torch.bool, device=self.device)
+                    for name in ("out_of_bounds", "fatal_collision")
+                },
                 terminated=torch.tensor([r[2] for r in results], dtype=torch.bool, device=self.device),
                 truncated=torch.tensor([r[3] for r in results], dtype=torch.bool, device=self.device),
             ),

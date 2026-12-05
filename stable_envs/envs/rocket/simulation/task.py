@@ -20,6 +20,9 @@ from ....spaces import Box as VariationBox
 from ....spaces import Dict, RGBBox
 from .actions import validate_action
 
+#: Rocket base position of the goal image that ``reset`` draws: upright, just above the pad.
+GOAL_POSITION = (0.0, 0.0, 1.5)
+
 
 class RocketLandingEnv(RocketBaseEnv):
     """Rocket Landing Environment.
@@ -360,7 +363,7 @@ class RocketLandingEnv(RocketBaseEnv):
 
         if self.render_mode is not None:
             init_state_id = p.saveState(physicsClientId=self.env._client)
-            landed_position = [0.0, 0.0, 1.5]  # slightly above pad
+            landed_position = list(GOAL_POSITION)
             landed_orientation = p.getQuaternionFromEuler([0.0, 0.0, 0.0])  # upright
             p.resetBasePositionAndOrientation(
                 self.env.drones[0].Id,
