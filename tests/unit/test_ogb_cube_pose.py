@@ -281,13 +281,13 @@ def test_task_mode_refuses_the_pose_leaves(family):
                 env.reset(seed=1, options={"variation": [path]})
             with pytest.raises(ValueError, match="task_info or qpos"):
                 env.reset(seed=1, options={"variation_values": {path: values[path]}})
-            with pytest.raises(ValueError, match="data_collection"):
-                env.set_variation({path: values[path]})
         assert_same_state(env.get_state(), before)
-        # The default values are the leaves of a task-mode reset, so a recorded variation restores.
-        defaults = {
-            path: _field_rows(before, "variation/current/" + path.replace(".", "/"), NUM_ENVS) for path in CUBE_POSE
-        }
-        assert_same_state(env.reset(seed=1, options={"variation_values": defaults}), before)
-        env.set_variation(env.get_variation())
-        assert_same_state(env.reset(seed=1), before)
+        # set_variation keeps the values, and the task still sets the cube start and goal.
+        env.set_variation(values)
+        placed = env.reset(seed=1)
+        for name in ("physics/qpos", "physics/mocap_pos", "physics/mocap_quat"):
+            assert torch.equal(snv.get_field(placed, name), snv.get_field(before, name)), name
+        # The default values place nothing, so a recorded variation anchor restores.
+        defaults = {path: env.variation_space._walk(path).init_value for path in CUBE_POSE}
+        state = env.reset(seed=1, options={"variation_values": defaults})
+        assert torch.equal(snv.get_field(state, "physics/qpos"), snv.get_field(before, "physics/qpos"))

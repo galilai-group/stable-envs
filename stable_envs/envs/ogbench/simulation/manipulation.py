@@ -652,7 +652,7 @@ class OGBManipulationAdapter(SimulatorAdapter):
         if len(values) != self.num_envs:
             raise ValueError("Variation batch mismatch")
         for env, value in zip(self.envs, values):
-            env.validate_options({"variation": [], "variation_values": value})
+            env.validate_options({"variation": [], "variation_values": value}, configuring=True)
         self._forget_static(self.envs)
         for env, value in zip(self.envs, values):
             env.configure_variation(value)

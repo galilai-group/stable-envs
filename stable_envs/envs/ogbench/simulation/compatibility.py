@@ -322,7 +322,9 @@ class Compatibility:
 
     In data-collection mode, each ``CUBE_POSE`` leaf that the reset options name, or whose anchor is not the
     registered default, replaces OGBench's draw of that value; the other values come from ``np_random``, as in
-    OGBench. In task mode the task sets the cube start and goal, and these leaves keep their defaults.
+    OGBench. In task mode the task sets the cube start and goal: the reset options cannot name these leaves, and
+    the reset does not read the anchors that ``set_variation`` sets.
+    Cube's reset without the ``variation`` option draws the leaves that are not set, and these draws place nothing.
     """
 
     _pool = None
@@ -440,7 +442,7 @@ class Compatibility:
             self._action_box.seed(self._action_seed)
         return self._action_box
 
-    def validate_options(self, options):
+    def validate_options(self, options, configuring=False):
         if options is not None and not isinstance(options, dict):
             raise TypeError("Reset options must be a dictionary")
         options = copy.deepcopy(options or {})
@@ -451,7 +453,7 @@ class Compatibility:
         if "task_info" in options:
             self.validate_task(options["task_info"])
         self._validate_source_state(options)
-        selected = options.get("variation", ())
+        selected = options.get("variation", CUBE_POSE if self.family == "Cube" else ())
         if not isinstance(selected, (list, tuple)) or any(k not in self.supported_variations for k in selected):
             raise ValueError("Unsupported registered Variation sample")
         values = options.get("variation_values", {})
@@ -462,11 +464,15 @@ class Compatibility:
             value = np.asarray(value, dtype=np.float64)
             if value.shape != node.shape or not np.isfinite(value).all() or not node.contains(value):
                 raise ValueError(f"Invalid Variation {key}")
-        self._check_cube_pose(selected, values)
+        if not configuring:
+            self._check_cube_pose(options.get("variation", ()), values)
         return options
 
     def _check_cube_pose(self, selected, values):
-        """Refuse a cube pose leaf in task mode, where the task sets the cube start and goal."""
+        """Refuse a cube pose leaf in task-mode reset options, where the task sets the cube start and goal.
+
+        ``set_variation`` takes these leaves in both modes; a task-mode reset does not read them.
+        """
         if self._reset_mode == "data_collection":
             return
         named = [key for key in CUBE_POSE if key in selected]
@@ -653,16 +659,15 @@ class Compatibility:
         tree = self.variation_space
         tree.seed(int(self.variation_parent.integers(0, 2**63, dtype=np.int64)))
         tree.reset()
-        selected = set(options.get("variation", ()))
         default = np.mean(self._arm_sampling_bounds, axis=0)
-        named = selected | set(options.get("variation_values", {}))
+        named = set(options.get("variation", ())) | set(options.get("variation_values", {}))
         self._arm_pinned = ARM_START in named or not np.array_equal(tree._walk(ARM_START).init_value, default)
-        self._placed = frozenset(
-            key
-            for key in CUBE_POSE
-            if collecting
-            and (key in named or not np.array_equal(tree._walk(key).init_value, self._pose_defaults[key]))
-        )
+        anchored = {k for k in CUBE_POSE if not np.array_equal(tree._walk(k).init_value, self._pose_defaults[k])}
+        self._placed = frozenset(k for k in CUBE_POSE if collecting and (k in named or k in anchored))
+        # Cube's reset without the variation option draws the cube pose leaves that set_variation did not set; such
+        # draws do not place the cube.
+        unset = tuple(k for k in CUBE_POSE if k not in anchored) if self.family == "Cube" else ()
+        selected = set(options.get("variation", unset))
         # stable-worldmodel visits requested leaves in the tree's sorted order, not request order.
         tree.update([name for name in tree.names() if name in selected])
         explicit_size = options.get("variation_values", {}).get("cube.size")

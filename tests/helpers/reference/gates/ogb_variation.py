@@ -93,13 +93,9 @@ def _refs(family, seed, oracle):
 
 
 def _reset_refs(refs, seed, options):
-    """stable-worldmodel per environment: per-environment ``variation_values`` rows are split, everything else is shared.
-
-    Our resets draw only the leaves that ``variation`` names; stable-worldmodel's Cube also draws the cube pose
-    leaves when ``variation`` is absent, so the references get ``variation=[]`` by default.
-    """
+    """stable-worldmodel per environment: per-environment ``variation_values`` rows are split, everything else is shared."""
     for instance, ref in enumerate(refs):
-        instance_options = {"variation": [], **options}
+        instance_options = dict(options)
         if "variation_values" in options:
             instance_options["variation_values"] = {
                 k: _instance(v, instance, k, ref) for k, v in options["variation_values"].items()
