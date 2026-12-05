@@ -338,7 +338,7 @@ class _DMCModel(Env):
             mats[name] = Box(low=0.0, high=1.0, shape=(3,), init_value=[float(x) for x in pr["mat_rgba"][i][:3]])
         space = {
             "material": Dict(mats),
-            "light": Dict({"diffuse_scale": Box(low=0.2, high=1.8, shape=(1,), init_value=[1.0])}),
+            "light": Dict({"diffuse_scale": Box(low=0.0, high=1.8, shape=(1,), init_value=[1.0])}),
         }
         if self.CAMERA_VARIATION:
             space["camera"] = Dict({"fovy_scale": Box(low=0.55, high=1.8, shape=(1,), init_value=[1.0])})

@@ -35,6 +35,7 @@ PARITY = (
     "DMCPendulumSwingup",
     "DMCPointMassEasy",
     "DMCReacher",
+    "DMCReacherQPosMatch",
 )
 TRACKCOM = (
     "DMCCheetahRun",
@@ -59,6 +60,7 @@ WRITTEN_IN = {
     "DMCPendulumSwingup": "pendulum",
     "DMCPointMassEasy": "point_mass",
     "DMCReacher": "reacher",
+    "DMCReacherQPosMatch": "reacher_qpos",
     "DMCCheetahRun": "cheetah",
     "DMCHopperHop": "hopper",
     "DMCHumanoidWalk": "humanoid",
@@ -260,7 +262,8 @@ def test_render_of_state_checks_only_the_leaves_the_frame_reads(name):
 
 
 def test_reacher_has_one_public_registration():
-    assert snv.list_envs(family="dmcontrol", domain="reacher") == ["DMCReacher"]
+    # The qpos-match task is a second Reacher task, with its own name.
+    assert snv.list_envs(family="dmcontrol", domain="reacher") == ["DMCReacher", "DMCReacherQPosMatch"]
     assert snv.info("DMCReacher")["id"] == "dmc-reacher"
     for name in ("DMCReacherEasy", "DMCReacherHard"):
         with pytest.raises(KeyError, match="unknown env"):

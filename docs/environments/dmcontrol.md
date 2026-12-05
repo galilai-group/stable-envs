@@ -21,7 +21,9 @@ These classes default to `device="cuda"`; pass `device="cpu"` on a machine witho
 
 ## Task
 
-Each action dimension drives one actuator of the model, in the order of the MuJoCo model. Actions lie in [-1, 1] and are rescaled to each actuator's control range. Each `step` applies the action for two control steps of the task and returns the sum of their rewards, each in [0, 1]. Only Ball in cup defines a success criterion: `success` is 1 when the ball is in the cup.
+Each action dimension drives one actuator of the model, in the order of the MuJoCo model. Actions lie in [-1, 1] and are rescaled to each actuator's control range. Each `step` applies the action for two control steps of the task and returns the sum of their rewards, each in [0, 1]. Ball in cup defines a success criterion: `success` is 1 when the ball is in the cup. `DMCReacherQPosMatch` ends an episode when the joint angles reach a target (see [DMCReacherQPosMatch](#dmcreacherqposmatch)).
+
+`env.source_info(state)` gives dm_control's observation dict for each row of a state, with the keys of the task's `get_observation`, such as `position` and `velocity`. It also gives the info of a step: `qpos`, `qvel`, `score` (the summed reward divided by 1000) and, where `step` gives them, `success` and the other info keys. A key that is in both dicts has the same value in both. `source_info` reads only the state. The acceleration sensors (`touch`, `imu` and `force_torque`) are the values at the positions and velocities of the state, as dm_control computes them after a reset. After a step, dm_control gives the values from the start of the last physics step, and the `observation` output of `step` has those values.
 
 ## Simulation
 
@@ -33,9 +35,9 @@ The [state](../terms.md#state) of a task has three leaves, one for each dtype: `
 
 | Leaf | Fields |
 | --- | --- |
-| float64 | `qpos`, `qvel`, `time`, `warmstart`, `task/cumulative_reward`, `rng/cached_gaussian`, `activation` (Quadruped), the target that the episode draws (`task/target_pos` or `model/...`) and the physics variation (`physics/...`) |
+| float64 | `qpos`, `qvel`, `time`, `warmstart`, `task/cumulative_reward`, `rng/cached_gaussian`, `activation` (Quadruped), the target that the episode draws (`task/target_pos` or `model/...`), `task/target_qpos` (`DMCReacherQPosMatch`) and the physics variation (`physics/...`) |
 | int64 | `lifecycle/step_count`, `rng/keys`, `rng/position` |
-| bool | `lifecycle/reset_next_step`, `rng/has_gauss` |
+| bool | `lifecycle/reset_next_step`, `rng/has_gauss`, `task/has_target_qpos` (`DMCReacherQPosMatch`) |
 
 Read a field with `snv.get_field(state, "qpos")`, and write a field with `snv.set_field(state, "qpos", value)`. `env.describe()["state_fields"]` gives the shape and dtype of each leaf.
 
@@ -137,7 +139,13 @@ env = snv.DMCCartpoleSwingup(num_envs=1024, device="cuda", backend="mjwarp", ren
 
 ## Variation
 
-Every class has `material.*`, `floor.color` and `light.*` [variation leaves](../tutorials/variation.md). Eleven tasks have `camera.fovy_scale`, and most have `gravity.*` and `agent.*` leaves, such as body densities or the cart mass. Cheetah, Hopper, Humanoid, Quadruped and Walker also vary `floor.friction`. `env.physics_variation_leaves` lists the leaves the simulator reads as physics.
+Every class has `material.*`, `floor.color` and `light.*` [variation leaves](../tutorials/variation.md). Twelve tasks have `camera.fovy_scale`, and most have `gravity.*` and `agent.*` leaves, such as body densities or the cart mass. Cheetah, Hopper, Humanoid, Quadruped and Walker also vary `floor.friction`. `env.physics_variation_leaves` lists the leaves the simulator reads as physics.
+
+`light.diffuse_scale` multiplies the diffuse color of each light of the model, and the result is clipped to [0, 1]. The range of the leaf is [0, 1.8]. At 0, the lights give no diffuse light.
+
+The three Finger classes have the same leaves: the densities of the finger and the spinner, the friction of the spinner hinge, `spinner.color` and `target.shape`. `spinner.color` sets the color of the two spinner caps, so `material.self` does not change their color. `target.shape` selects a box or a sphere at the target radius of the task. `DMCFingerSpin` makes the target transparent, so its `target.shape` does not change the frame.
+
+`reset` samples or sets each leaf for each row. `options={"variation": [...]}` takes leaf paths, group names such as `"agent"` or `"spinner"`, or `"all"`, which names every leaf. `options={"variation_values": {...}}` takes one value for all rows, or one value for each row. Each leaf has its own random stream, which comes from the seed of the row. The leaves that the options do not name go back to their defaults.
 
 ## Classes
 
@@ -254,6 +262,12 @@ A body with four legs walks forward.
 A planar arm with two links moves its fingertip to a random target. It also has an MJX backend; see [Physics backends](#physics-backends).
 
 <!-- env: DMCReacher -->
+
+#### DMCReacherQPosMatch
+
+This task is DMCReacher with one more end condition, from the qpos-match task of stable-worldmodel. `reset(options={"target_qpos": q})` sets the target joint angles: `(2,)` for all rows, or `(num_envs, 2)`. A row of NaN gives that row no target. A reset without `target_qpos` removes the targets. A step ends the episode of a row when each joint angle is less than 0.05 rad from the target. In that step, `terminated` is true, `success` is 1, and the row does not apply the second control step of the action. The next step of the row starts a new episode, as dm_control does. The state keeps the target in `task/target_qpos` and `task/has_target_qpos`. The physics is native MuJoCo only.
+
+<!-- env: DMCReacherQPosMatch -->
 
 ### Swimmer
 

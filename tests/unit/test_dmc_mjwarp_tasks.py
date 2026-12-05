@@ -11,6 +11,9 @@ pytest.importorskip("dm_control")
 from stable_envs.envs.dmcontrol.simulation.factory import FACTORIES, make_local
 from stable_envs.envs.dmcontrol.simulation.mjwarp_tasks import bind_task
 
+#: Simulators that step on native MuJoCo only, so MuJoCo Warp has no task for them.
+NATIVE_ONLY = {"reacher-qpos_match"}
+
 
 class SourceSnapshot:
     """Native fields in the runtime's batched array layout."""
@@ -33,7 +36,7 @@ class SourceSnapshot:
         return self._field("model", name)
 
 
-@pytest.mark.parametrize("key", sorted(FACTORIES))
+@pytest.mark.parametrize("key", sorted(set(FACTORIES) - NATIVE_ONLY))
 def test_task_outputs_match_source_after_steps_and_resets(key):
     with closing(make_local(key, 3, "cpu", 7)) as instances:
         task = bind_task(key, instances.envs[0])
