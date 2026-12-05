@@ -206,8 +206,6 @@ def test_variation_anchors_model_restore_and_rejections(family):
                 a.reset(options=options)
             assert_same_state(before, a.get_state())
         with pytest.raises(TypeError):
-            CLASSES[family](mode="data_collection")
-        with pytest.raises(TypeError):
             CLASSES[family](multiview=True)
         with pytest.raises(NotImplementedError, match="dataset sampling"):
             a.sample_states(1)

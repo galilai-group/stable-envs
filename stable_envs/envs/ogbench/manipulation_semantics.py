@@ -47,7 +47,10 @@ def _row_indices(rows, batch):
 class ManipulationSemantics:
     #: Physics implementations that ``simulation_backend`` accepts besides ``"auto"``.
     simulation_backends: tuple[str, ...] = ("native", "mjwarp")
-    extra_reset_options = ("task_id", "task_info")
+    extra_reset_options = ("task_id", "task_info", "qpos", "qvel")
+    row_seeds = True
+    #: The one OGBench ``env_type`` of the class.
+    _env_type = ""
     state_solver_caches = ("physics/warmstart",)
     requires_cuda = False
     execution_mode = "DELEGATED_CPU"
@@ -74,19 +77,53 @@ class ManipulationSemantics:
         *,
         reward_task_id=None,
         simulation_backend="auto",
+        mode="task",
+        terminate_at_goal=True,
+        success_timing="post",
+        permute_blocks=True,
+        use_oracle_rep=False,
+        physics_timestep=0.002,
+        control_timestep=0.05,
+        env_type=None,
     ):
-        """Select physics at construction.
+        """Select physics and OGBench's constructor arguments at construction.
 
         ``simulation_backend="auto"`` steps on native ``mujoco.batch``, equal to OGBench bit for bit, on every
         device. On CUDA, one copy moves its results to the device. ``"mjwarp"`` steps on MuJoCo Warp (float32).
         ``"native"`` and ``"mjwarp"`` select explicitly.
+
+        ``mode``, ``terminate_at_goal``, ``success_timing``, ``permute_blocks``, ``use_oracle_rep``,
+        ``physics_timestep`` and ``control_timestep`` are the arguments of OGBench's ``ManipSpaceEnv`` and
+        ``CubeEnv``/``SceneEnv``, with OGBench's defaults. ``mode="data_collection"`` resets as OGBench's
+        data-collection mode: random start poses, a target drawn at reset, and no goal. ``env_type`` is OGBench's
+        cell: ``"single"`` for Cube and ``"scene"`` for Scene; other cells are not supported yet.
         """
+        from .simulation.compatibility import changed_config, source_config
         from .simulation.execution import make_manipulation_adapter, manipulation_backend
 
+        if env_type is not None and env_type != self._env_type:
+            raise NotImplementedError(
+                f"{type(self).__name__} supports OGBench env_type={self._env_type!r} only; "
+                f"env_type={env_type!r} (more cubes) is not supported yet"
+            )
+        config = source_config(
+            {
+                "mode": mode,
+                "terminate_at_goal": terminate_at_goal,
+                "success_timing": success_timing,
+                "permute_blocks": permute_blocks,
+                "use_oracle_rep": use_oracle_rep,
+                "physics_timestep": physics_timestep,
+                "control_timestep": control_timestep,
+            }
+        )
+        if mode == "data_collection" and reward_task_id is not None:
+            raise ValueError("reward_task_id selects a task; mode='data_collection' has no task")
+        self.source_config = config
         device = Env.resolve_device(device)
         self.simulation_backend = manipulation_backend(device, simulation_backend)
         self._simulator = make_manipulation_adapter(
-            self.CELL, num_envs, device, seed, reward_task_id, self.simulation_backend
+            self.CELL, num_envs, device, seed, reward_task_id, self.simulation_backend, changed_config(config)
         )
         self.execution_mode = self._simulator.execution_mode
         self._nq = self._simulator.nq
@@ -198,6 +235,11 @@ class ManipulationSemantics:
         """
         self._check_open("set_task")
         index = _row_indices(rows, self.B)
+        if options and "p_stack" in options:
+            raise NotImplementedError(
+                f"{type(self).__name__}.set_task: OGBench's p_stack (the probability to stack the target cube) is not "
+                "supported yet; it applies only to cells with two or more cubes"
+            )
         if options:
             raise ValueError(f"{type(self).__name__}.set_task takes no options; got {sorted(options)}")
         if seed is None:
@@ -254,9 +296,9 @@ class ManipulationSemantics:
         """Return OGBench's info for each batch row of ``state``.
 
         The keys are those of OGBench's ``compute_ob_info``, such as ``"proprio/effector_pos"`` and
-        ``"privileged/block_0_pos"``. Two more keys come from other upstream calls: ``"success"``, which upstream
+        ``"privileged/block_0_pos"``. Three more keys come from other upstream calls: ``"success"``, which upstream
         returns only from ``step``, and ``"goal"``, the goal observation, which upstream returns only from
-        ``reset``. When a row of ``state`` has a target from ``set_task``, the result also has the
+        ``reset``. ``"observation"`` is the vector of OGBench's ``compute_observation`` with ``ob_type="states"``. When a row of ``state`` has a target from ``set_task``, the result also has the
         ``"privileged/target_*"`` keys of OGBench's data-collection mode, for every row. ``"privileged/target_task"``
         is an index into ``("cube", "button", "drawer", "window")``, where OGBench gives the name. OGBench's
         data-collection mode has no goal observation, so ``"goal"`` is NaN in those rows.
@@ -614,6 +656,7 @@ class OGBCube(ManipulationSemantics, _CubeRenderer):
     """
 
     reference_id = "ogbench/visual-cube-single-v0"
+    _env_type = "single"
     visual_fidelity = _opengl_fidelity(_CubeRenderer)
     visual_note = _OPENGL_NOTE
 
@@ -627,6 +670,8 @@ class OGBScene(ManipulationSemantics, _SceneRenderer):
     """
 
     reference_id = "ogbench/visual-scene-v0"
+    extra_reset_options = (*ManipulationSemantics.extra_reset_options, "button_states")
+    _env_type = "scene"
     visual_fidelity = _opengl_fidelity(_SceneRenderer)
     visual_note = _OPENGL_NOTE
 

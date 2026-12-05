@@ -8,6 +8,7 @@ import numpy as np
 import torch
 from tensordict import TensorDict
 
+from ...._core.seeding import per_row, row_seed
 from ...._core.state_schema import Field, StateSchema
 from ...._execution.process import PER_INSTANCE
 from ...._execution.protocol import SimulatorAdapter
@@ -17,7 +18,9 @@ from .compatibility import (
     CompatibleCube,
     CompatibleScene,
     InstancePool,
+    changed_config,
     nodes,
+    source_config,
     target_alpha,
     variation_tree,
 )
@@ -73,6 +76,19 @@ def groups_of(schema, state):
     if isinstance(state, dict):
         return state
     return {key: state.get(group.path).numpy() for key, group in schema.groups.items()}
+
+
+def check_seed(seed, batch):
+    """Refuse a reset seed that is not None, a nonnegative int, or ``batch`` nonnegative ints, one per environment."""
+    if seed is None:
+        return
+    if per_row(seed):
+        values = seed.detach().cpu().numpy() if torch.is_tensor(seed) else np.asarray(seed)
+        if values.shape != (batch,) or values.dtype.kind not in "iu" or (values < 0).any():
+            raise ValueError(f"seed must be a nonnegative integer, None, or {batch} nonnegative integers, one per row")
+        return
+    if isinstance(seed, (bool, np.bool_)) or seed < 0:
+        raise ValueError("seed must be a nonnegative integer or None")
 
 
 def rngs(env):
@@ -208,26 +224,34 @@ class OGBManipulationAdapter(SimulatorAdapter):
     execution_mode = "DELEGATED_CPU"
     rotation_tolerance = 1e-8
     process_methods = {"configure": PER_INSTANCE, "draw_targets": PER_INSTANCE}
-    process_attributes = ("family", "fields", "schema", "nq")
+    process_attributes = ("family", "fields", "schema", "nq", "config")
     action_dim = 5
 
-    def __init__(self, family, num_envs=1, device="cpu", seed=0, reward_task_id=None):
+    def __init__(self, family, num_envs=1, device="cpu", seed=0, reward_task_id=None, *, config=None):
         if family not in ("Cube", "Scene") or type(num_envs) is not int or num_envs < 1:
             raise ValueError("Cube/Scene require a positive integer batch")
         self.family, self.num_envs, self.device = family, num_envs, torch.device(device)
         self.cls = CompatibleCube if family == "Cube" else CompatibleScene
+        self.config = config = source_config(config)
         self._pool = InstancePool()
         self.envs = [
-            self.cls(seed=None if seed is None else int(seed) + i, reward_task_id=reward_task_id, pool=self._pool)
+            self.cls(
+                seed=None if seed is None else int(seed) + i,
+                reward_task_id=reward_task_id,
+                pool=self._pool,
+                config=config,
+            )
             for i in range(num_envs)
         ]
         self._closed = False
         self._prepared_envs = None
         self._order = None
         self._static_columns = None
+        # OGBench's default constructor arguments leave the fingerprint as it was before they were options.
         fingerprint = "|".join(
             ["ogb_registered_state_v2", family]
             + [f"{p}={version(p)}" for p in ("ogbench", "mujoco", "numpy", "gymnasium")]
+            + [f"{key}={value!r}" for key, value in changed_config(config).items()]
         )
         self.signature = np.frombuffer(hashlib.sha256(fingerprint.encode()).digest(), np.uint8).copy()
         self.reset_envs(seed)
@@ -255,12 +279,11 @@ class OGBManipulationAdapter(SimulatorAdapter):
     def reset_envs(self, seed=None, options=None):
         """``reset`` without building the State."""
         self._check_open()
-        if seed is not None and (not isinstance(seed, (int, np.integer)) or seed < 0):
-            raise ValueError("seed must be a nonnegative integer or None")
+        check_seed(seed, self.num_envs)
         instances = options if isinstance(options, list) else self.envs[0].instance_options(options, self.num_envs)
         self._forget_static(self.envs)
         for instance, env in enumerate(self.envs):
-            env.reset(seed=None if seed is None else int(seed) + instance, options=instances[instance])
+            env.reset(seed=row_seed(seed, instance), options=instances[instance])
 
     def _dynamic_values(self, env):
         """The state fields a step can change, by field name."""
@@ -495,7 +518,7 @@ class OGBManipulationAdapter(SimulatorAdapter):
 
     def _restore(self, row):
         # A temporary authoritative instance makes compilation/restore atomic even on failure.
-        env = self.cls(seed=0, pool=self._pool)
+        env = self.cls(seed=0, pool=self._pool, config=self.config)
         at = self.schema.get
         try:
             for name in MODEL_VALUES:

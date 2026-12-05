@@ -12,11 +12,12 @@ from ogbench.manipspace import lie
 
 from ...._core.tensordicts import build_tensordict
 from ...._execution.mjbatch import WarpBatch
-from .compatibility import COMPILED_FIELDS, compiled_fields
+from .compatibility import COMPILED_FIELDS, compiled_fields, source_config
 from .manipulation import field, groups_of, site_ids, state_schema
 from .manipulation_batch import (
     InstanceModels,
     OGBManipulationBatchAdapter,
+    check_instances,
     live_view,
     make_instances,
     metadata_env,
@@ -390,7 +391,16 @@ class OGBManipulationWarpAdapter(OGBManipulationBatchAdapter):
     masks_on_device = True
 
     def __init__(
-        self, family, num_envs=1, device="cuda", seed=0, reward_task_id=None, *, instances=None, exclude_contacts=True
+        self,
+        family,
+        num_envs=1,
+        device="cuda",
+        seed=0,
+        reward_task_id=None,
+        *,
+        instances=None,
+        exclude_contacts=True,
+        config=None,
     ):
         if family not in ("Cube", "Scene") or type(num_envs) is not int or num_envs < 1:
             raise ValueError("Cube/Scene require a positive integer batch")
@@ -398,11 +408,16 @@ class OGBManipulationWarpAdapter(OGBManipulationBatchAdapter):
         if device.type != "cuda":
             raise ValueError("The MuJoCo Warp Cube/Scene backend requires a CUDA device")
         self.family, self.num_envs, self.device = family, num_envs, device
+        self.config = config = source_config(config)
         self._closed = False
         self.physics = self._control = None
-        self.instances = make_instances(family, num_envs, seed, reward_task_id) if instances is None else instances
+        if instances is not None:
+            check_instances(instances, config)
+        self.instances = (
+            make_instances(family, num_envs, seed, reward_task_id, config) if instances is None else instances
+        )
         try:
-            self._meta = env = metadata_env(family)
+            self._meta = env = metadata_env(family, config)
             self.fields, self.nq = self.instances.fields, self.instances.nq
             self.schema = schema = state_schema(family, self.fields)
             self._layout = state_layout(schema, num_envs)
@@ -457,6 +472,8 @@ class OGBManipulationWarpAdapter(OGBManipulationBatchAdapter):
         self._workspace = torch.as_tensor(env._workspace_bounds, device=device)
         self._object_bounds = env._object_sampling_bounds
         self._reward_task = reward_task_id is not None
+        self._terminate = config["terminate_at_goal"]
+        self._success_before = config["success_timing"] == "pre"
         if family == "Scene":
             self._buttons = torch.as_tensor(
                 [int(env.model.joint(f"buttonbox_joint_{i}").qposadr[0]) for i in range(env._num_buttons)],
@@ -549,7 +566,7 @@ class OGBManipulationWarpAdapter(OGBManipulationBatchAdapter):
             if not self._reward_task
             else torch.zeros(self.num_envs, dtype=torch.float64, device=self.device),
             "success": success.clone(),
-            "terminated": success.clone(),
+            "terminated": success & self._terminate,
             "truncated": torch.zeros(self.num_envs, dtype=torch.bool, device=self.device),
         }
 
@@ -586,17 +603,6 @@ class OGBManipulationWarpAdapter(OGBManipulationBatchAdapter):
 
     def set_task(self, tasks):
         raise NotImplementedError("set_task on MuJoCo Warp is not supported yet; use simulation_backend='native'")
-
-    def validate(self, state, **kwargs):
-        if bool(self.schema.get(state, "task/mode").any()):
-            raise NotImplementedError(
-                "MuJoCo Warp does not step set_task targets yet; use simulation_backend='native'"
-            )
-        return super().validate(state, **kwargs)
-
-    def set_state(self, state):
-        self.validate(state)
-        super().set_state(state)
 
     def configure(self, values):
         self._check_open()
@@ -637,6 +643,10 @@ class OGBManipulationWarpAdapter(OGBManipulationBatchAdapter):
     def _advance(self, actions, mask, everyone):
         # Masked updates write into the live groups through their field views.
         m = mask[:, None]
+        if self._success_before:
+            # success_timing="pre": the outputs are those of the State before the action, as OGBench computes them.
+            before = self._success[:, 0].clone()
+            parts_before = self._parts() if self._reward_task else None
         site_xpos, site_xmat = self._site_xpos, self._site_xmat
         self._control.control(
             actions, mask, self._qpos, site_xpos[:, 0].contiguous(), site_xmat[:, 0].contiguous(), self._ctrl
@@ -657,18 +667,17 @@ class OGBManipulationWarpAdapter(OGBManipulationBatchAdapter):
         out_mat = out_mat.reshape(self.num_envs, -1, 9)
         torch.where(m[:, :, None], out_pos, site_xpos, out=site_xpos)
         torch.where(m[:, :, None], out_mat, site_xmat, out=site_xmat)
-        qpos = self._qpos.to(torch.float64)
-        delta = qpos[:, self._cube : self._cube + 3] - self._mocap_pos[:, self._target].to(torch.float64)
-        cube = delta.norm(dim=-1) <= 0.04
-        if scene:
-            buttons = self._buttons_now == self._buttons_goal
-            drawer = (qpos[:, self._drawer] - self._drawer_goal[:, 0]).abs() <= 0.04
-            window = (qpos[:, self._window] - self._window_goal[:, 0]).abs() <= 0.04
-            parts = torch.cat([cube[:, None], buttons, drawer[:, None], window[:, None]], dim=1)
-        else:
-            parts = cube[:, None]
+        parts = self._parts()
         success = parts.all(dim=1)
+        if scene:
+            # OGBench's data-collection mode scores the target only: the cube, one button, the drawer or the window.
+            task, button = self._target_task[:, 0], self._target_button[:, 0]
+            column = torch.where(task == 0, 0, torch.where(task == 1, 1 + button, task + parts.shape[1] - 4))
+            target = parts.gather(1, column[:, None].long())[:, 0]
+            success = torch.where(self._mode[:, 0] == 1, target, success)
         torch.where(m, success[:, None], self._success, out=self._success)
+        if self._success_before:
+            success, parts = before, parts_before
         if self._reward_task:
             reward = parts.sum(dim=1).to(torch.float64) - parts.shape[1]
         else:
@@ -677,14 +686,28 @@ class OGBManipulationWarpAdapter(OGBManipulationBatchAdapter):
         for key, value in (
             ("reward", reward),
             ("success", success),
-            ("terminated", success),
+            ("terminated", success & self._terminate),
             ("truncated", torch.zeros_like(success)),
         ):
             out[key] = torch.where(mask, value, out[key])
 
+    def _parts(self):
+        """OGBench's ``_compute_successes`` of every environment: one column per cube, button, drawer and window."""
+        qpos = self._qpos.to(torch.float64)
+        delta = qpos[:, self._cube : self._cube + 3] - self._mocap_pos[:, self._target].to(torch.float64)
+        cube = delta.norm(dim=-1) <= 0.04
+        if self.family != "Scene":
+            return cube[:, None]
+        buttons = self._buttons_now == self._buttons_goal
+        drawer = (qpos[:, self._drawer] - self._drawer_goal[:, 0]).abs() <= 0.04
+        window = (qpos[:, self._window] - self._window_goal[:, 0]).abs() <= 0.04
+        return torch.cat([cube[:, None], buttons, drawer[:, None], window[:, None]], dim=1)
+
     def _scene_post_step(self, mask, button_pos):
         cube = self._qpos[:, self._cube : self._cube + 3].to(torch.float64)
         unhealthy = mask & ((cube <= self._workspace[0] - 0.2) | (cube >= self._workspace[1] + 0.2)).any(dim=1)
+        # OGBench repairs a cube only in task mode.
+        unhealthy &= self._mode[:, 0] == 0
         self._repair(unhealthy)
         current = self._qpos[:, self._buttons].to(torch.float64)
         pressed = mask[:, None] & (button_pos > -0.02) & (current <= -0.02)
