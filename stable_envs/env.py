@@ -961,6 +961,11 @@ class Env:
         self._style = style
         self._configure_variation(exact)
 
+    def _put_back_variation(self, style: StyleTensor, is_default: bool) -> None:
+        """Install a variation kept before a reset that raised, with its default flag."""
+        self._install_variation(style)
+        self._variation_is_default = is_default
+
     def _configure_variation(self, exact: Mapping[str, Any] | None = None) -> None:
         """Push the installed variation into the simulator; ``exact`` holds float64 physics values."""
         self._configure_physics(exact)
@@ -1668,10 +1673,10 @@ class Env:
                 current = self.get_variation()
                 variation = torch.where(pick.to(current.device)[:, None], current, variation.to(current.device))
         except BaseException:
-            self._install_variation(
-                StyleTensor.from_space(self.variation_space, self.B, device=self.device, values=kept_variation)
+            self._put_back_variation(
+                StyleTensor.from_space(self.variation_space, self.B, device=self.device, values=kept_variation),
+                kept_default,
             )
-            self._variation_is_default = kept_default
             self._set_state(before)
             raise
         if not torch.equal(self.get_variation(), variation):

@@ -199,7 +199,7 @@ def _nest(leaves: dict) -> dict:
 
 
 _WALL_RESET_PATHS = ("wall.axis", "wall.thickness", "agent.radius")
-#: stable-worldmodel's TwoRoom sampling order. A leaf's sampling rule reads only leaves before it.
+#: The sampling order of the source TwoRoom. A leaf's sampling rule reads only leaves before it.
 _TWO_ROOM_ORDER = (
     "background.color",
     "wall.color",
@@ -226,7 +226,7 @@ _FLAG = "rendering.render_target"
 
 
 def _door_fits(sizes, number, radius) -> bool:
-    """stable-worldmodel's door rule: one of the first ``number`` doors has a half-extent of at least 1.1 radii."""
+    """The door rule of the source: one of the first ``number`` doors has a half-extent of at least 1.1 radii."""
     radius = float(np.asarray(radius).reshape(-1)[0])
     number = int(np.asarray(number).reshape(-1)[0])
     return any(float(size) >= 1.1 * radius for size in np.asarray(sizes).reshape(-1)[:number])
@@ -309,7 +309,7 @@ def _rgb_leaf():
 
 
 def _two_room_reset_tree():
-    """The distributions of stable-worldmodel's TwoRoom variation space, with its key order and leaf types.
+    """The distributions of the source TwoRoom variation space, with its key order and leaf types.
 
     Seeded as the source seeds its space, each leaf draws the values that the source leaf draws.
     """
@@ -1550,7 +1550,7 @@ class TwoRoom(_HiddenTargetSemantics, _TwoRoomBase):
             "door.size",
         }
     )
-    # stable-worldmodel declares these and reads neither.
+    # The source declares these and reads neither.
     undrawn_variation_leaves = frozenset({"wall.border_color", "task.min_steps"})
 
     simulation_backends = ("torch", "jax", "numba")
@@ -1603,7 +1603,7 @@ class TwoRoom(_HiddenTargetSemantics, _TwoRoomBase):
         )
 
     def _reset_request(self, options):
-        """Resolve stable-worldmodel names: ``["all"]`` names every leaf, and a group such as ``"door"`` its leaves."""
+        """Resolve variation names: ``["all"]`` names every leaf, and a group such as ``"door"`` its leaves."""
         names = (options or {}).get("variation")
         if isinstance(names, (list, tuple)):
             chosen = set(names)
@@ -1651,7 +1651,7 @@ class TwoRoom(_HiddenTargetSemantics, _TwoRoomBase):
         return {p: np.stack(rows) for p, rows in out.items()}
 
     def draw_reset_values(self, seed=None, options=None):
-        """As ``Env.draw_reset_values``; it also refuses the configurations that stable-worldmodel's reset refuses.
+        """As ``Env.draw_reset_values``; it also refuses the configurations that the source reset refuses.
 
         When the options sample a leaf of a rule and leave a leaf that the rule reads at its value, the result can
         break the rule: no door that ``door.number`` opens has ``door.size >= 1.1 * agent.radius``, or the agent
@@ -1684,8 +1684,7 @@ class TwoRoom(_HiddenTargetSemantics, _TwoRoomBase):
                     "wall.thickness and agent.radius, or pass options['state']"
                 )
         if problem is not None:
-            self._install_variation(kept)
-            self._variation_is_default = kept_default
+            self._put_back_variation(kept, kept_default)
             raise ValueError(f"{type(self).__name__}.reset: {problem}")
         return values
 
