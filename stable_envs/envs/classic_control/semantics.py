@@ -169,8 +169,8 @@ class ClassicControlSemantics:
     def _configure_simulator(self, exact=None):
         """Give the simulator the float64 physics of the installed variation.
 
-        The leaves are float32. A column that still holds the float32 of the constructor option, the registered value
-        or the last installed value keeps that float64 value. ``exact`` holds the float64 values a reset gives in
+        The leaves are float32. A column that still holds the float32 of a constructor option or of the last
+        installed value keeps that float64 value. ``exact`` holds the float64 values a reset gives in
         ``variation_values``; they replace the column.
         """
         layout = {name: (off, width) for name, off, width in self.variation_space.flat_layout()}
@@ -178,11 +178,12 @@ class ClassicControlSemantics:
         given = self._physics_options()
         installed = getattr(self, "_physics_installed", None)
         values = {}
-        for name, (_, _, default) in _PHYSICS_SPACES[self.CLASSIC_DOMAIN].items():
+        for name in _PHYSICS_SPACES[self.CLASSIC_DOMAIN]:
             path = f"physics.{name}"
             column = style[:, layout[path][0]].detach().cpu().numpy()
-            nominal = given.get(name, default)
-            value = np.where(column == np.float32(nominal), nominal, column.astype(np.float64))
+            value = column.astype(np.float64)
+            if name in given:
+                value = np.where(column == np.float32(given[name]), given[name], value)
             if isinstance(installed, dict) and name in installed:
                 value = np.where(column == installed[name].astype(np.float32), installed[name], value)
             if exact is not None and path in exact:

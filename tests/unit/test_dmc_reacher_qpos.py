@@ -120,13 +120,13 @@ def test_target_options():
         se.make("DMCReacherQPosMatch", num_envs=1, device="cpu", simulation_backend="mjwarp")
 
 
-@pytest.mark.parametrize("name", ["DMCReacherHard", "DMCReacherQPosMatch"])
-def test_qpos_and_qvel_reset_options_start_each_row_like_dm_control(name):
+@pytest.mark.parametrize(("name", "task"), [("DMCReacherEasy", "easy"), ("DMCReacherQPosMatch", "hard")])
+def test_qpos_and_qvel_reset_options_start_each_row_like_dm_control(name, task):
     """``qpos``/``qvel`` per row: dm_control's reset, then the joint values written and forwarded, for 200 steps."""
     num_envs, seed = 3, 7
     rng = np.random.default_rng(2)
     qpos, qvel = rng.uniform(-np.pi, np.pi, (num_envs, 2)), rng.uniform(-1, 1, (num_envs, 2))
-    ref = SuiteReference("reacher", "hard", num_envs)
+    ref = SuiteReference("reacher", task, num_envs)
     try:
         with se.make(name, num_envs=num_envs, device="cpu") as env:
             state = env.reset(seed=seed, options={"qpos": qpos, "qvel": qvel})

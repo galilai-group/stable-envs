@@ -354,9 +354,11 @@ def test_pendulum_arrow_colour_recolours_only_the_arrow():
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_physics_variation_values_keep_their_float64_value(backend):
     """``variation_values`` physics stay float64: ``dt=0.04`` gives Gymnasium's Pendulum with ``dt=0.04``."""
+    if backend == "numba" and "pendulum" not in STEPS:
+        pytest.skip("no compiled pendulum step")
     seed, steps = 3, 200
     with se.make("Pendulum", num_envs=NUM_ENVS, device="cpu", simulation_backend=backend) as env:
-        assert get_field(env.reset(seed=seed), "physics/dt").reshape(-1).tolist() == [0.05] * NUM_ENVS
+        default = get_field(env.reset(seed=seed), "physics/dt").clone()
         dt = np.array([0.04, 0.03, 0.07, 0.04])
         state = env.reset(seed=seed, options={"variation_values": {"physics.dt": dt[:, None], "physics.g": 9.81}})
         assert get_field(state, "physics/dt").reshape(-1).tolist() == dt.tolist()
@@ -381,4 +383,4 @@ def test_physics_variation_values_keep_their_float64_value(backend):
             held = np.stack([np.asarray(r.state, np.float64) for r in references])
             np.testing.assert_allclose(_sim_state("pendulum", out["state"]), held, rtol=0, atol=atol, err_msg=f"t={t}")
             np.testing.assert_allclose(out["reward"].reshape(-1).numpy(), rewards, rtol=0, atol=atol, err_msg=f"t={t}")
-        assert get_field(env.reset(seed=seed), "physics/dt").reshape(-1).tolist() == [0.05] * NUM_ENVS
+        assert torch.equal(get_field(env.reset(seed=seed), "physics/dt"), default)

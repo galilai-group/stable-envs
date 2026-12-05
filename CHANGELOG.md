@@ -87,7 +87,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - A Fetch step of one action on `mujoco.batch` puts the outputs, the state and the `states` into one host buffer and moves them in one copy, as DM Control does. On CUDA, a step at 16 environments takes about 30 % less time.
 - The DM Control rewards compute dm_control's `tolerance` with the same NumPy operations in the same order, without its argument checks, and without the in-bounds mask when both bounds are 0. The results do not change. A Cartpole Balance step of one environment on the CPU takes about 20 % less time.
 - The DM Control Cheetah reset runs its 199 settling steps on a `mujoco.batch` with `dmc_threads` threads, not on the step batch, which has fewer threads. The results do not change.
-- Classic control keeps the float64 value of a physics leaf that `variation_values` gives, such as `{"physics.dt": 0.04}`, in place of its float32 value, so the trajectory is Gymnasium's with that value. A physics leaf that holds the float32 of its registered value gives the registered float64 value, for example `dt = 0.05` for Pendulum, in place of `0.05000000074505806`.
+- Classic control keeps the float64 value of a physics leaf that `variation_values` gives, such as `{"physics.dt": 0.04}`, in place of its float32 value, so the trajectory is Gymnasium's with that value.
 
 ### Fixed
 

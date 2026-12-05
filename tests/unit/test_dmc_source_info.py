@@ -16,7 +16,7 @@ SUITE = {
     "DMCFingerSpin": ("finger", "spin"),
     "DMCFingerTurnEasy": ("finger", "turn_easy"),
     "DMCPointMassEasy": ("point_mass", "easy"),
-    "DMCReacherHard": ("reacher", "hard"),
+    "DMCReacherEasy": ("reacher", "easy"),
     "DMCSwimmerSwimmer6": ("swimmer", "swimmer6"),
 }
 TRACKCOM = {

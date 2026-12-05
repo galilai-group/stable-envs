@@ -289,7 +289,7 @@ OPTION_CASES = {
     "absolute": dict(relative=False),
     "all": dict(block_cog=(5.0, -10.0), damping=0.9, relative=False),
 }
-OPTION_STARTS = [[300, 300, 200, 250, 0, 0, 0], [256, 160, 256, 256, 0, 0, 0], [180, 215, 256, 230, 0.3, 0, 0]]
+OPTION_ENVS = 4
 #: Block positions this far from the walls keep every block shape off them, where the port follows Pymunk to rounding.
 INNER = (140.0, 370.0)
 OPTION_STEP_ATOL = 1e-6
@@ -309,8 +309,17 @@ def _option_adapter(backend, config):
         pytest.importorskip("jax")
         from stable_envs.envs.pusht.simulation.jax_batch import PushTJaxAdapter
 
-        return PushTJaxAdapter(len(OPTION_STARTS), "cpu", 0, config=config)
-    return PushTNumbaAdapter(len(OPTION_STARTS), "cpu", 0, config=config)
+        return PushTJaxAdapter(OPTION_ENVS, "cpu", 0, config=config)
+    return PushTNumbaAdapter(OPTION_ENVS, "cpu", 0, config=config)
+
+
+def _central_starts(rng):
+    """Start states with the block near the center and the agent 60 to 90 px from it."""
+    block = rng.uniform(220, 290, (OPTION_ENVS, 2))
+    angle = rng.uniform(0, 2 * np.pi, OPTION_ENVS)
+    heading = rng.uniform(0, 2 * np.pi, OPTION_ENVS)
+    agent = block + rng.uniform(60, 90, (OPTION_ENVS, 1)) * np.stack([np.cos(heading), np.sin(heading)], 1)
+    return np.column_stack([agent, block, angle, np.zeros((OPTION_ENVS, 2))])
 
 
 def _inner(observation):
@@ -323,42 +332,40 @@ def _inner(observation):
 def test_source_physics_options_track_pymunk(case, backend):
     """With ``block_cog``, ``damping`` and absolute actions, a step from a Pymunk State takes Pymunk's step.
 
-    The Pymunk owners are the source PushT made with the same options. Each of the 200 steps starts from the
-    source's State, so rounding does not compound. Where the block stays clear of the walls, the step equals the
-    source's to rounding. At a wall, a fast block can pass into it, and there the port differs from Pymunk with
-    every option, as the docs say.
+    The Pymunk owners are the source PushT made with the same options. Eight episodes of 25 steps start with the
+    block near the center, and each step starts from the source's State, so rounding does not compound. Where the
+    block stays clear of the walls, the step equals the source's to rounding. At a wall, a fast block can pass into
+    it, and there the port differs from Pymunk with every option, as the docs say.
     """
     options = OPTION_CASES[case]
+    relative = options.get("relative", True)
     config = dict(resolution=32, **options)
-    n = len(OPTION_STARTS)
-    reset = dict(
-        variation=[], state=np.array(OPTION_STARTS, np.float64), goal_state=np.array([100, 100, 300, 250, 0.7, 0, 0])
-    )
     with (
         closing(_option_adapter(backend, config)) as env,
-        closing(PushTReplayAdapter(n, "cpu", 0, config=config)) as ref,
+        closing(PushTReplayAdapter(OPTION_ENVS, "cpu", 0, config=config)) as ref,
     ):
-        ref.reset(0, reset)
         rng = np.random.default_rng(1)
-        worst, inner_steps, contacts = 0.0, 0, 0
-        for _ in range(200):
-            source = ref.get_state()
-            env.set_state(source)
-            before = get_field(source, "current/observation").numpy()
-            relative = options.get("relative", True)
-            # Absolute float32 actions check that their control runs in float64, as the source's does.
-            actions = _gentle_actions(before, relative, rng).astype(np.float64 if relative else np.float32)
-            got, want = env.step(torch.from_numpy(actions)), ref.step(actions)
-            after = get_field(want["state"], "current/observation").numpy()
-            clear = _inner(before) & _inner(after)
-            error = np.abs(get_field(got["state"], "current/observation").numpy() - after).max(1)
-            worst = max(worst, float(error[clear].max(initial=0.0)))
-            inner_steps += int(clear.sum())
-            contacts += int(get_field(want["state"], "current/contacts").numpy()[clear].sum())
+        worst, clear_steps, contacts = 0.0, 0, 0
+        for episode in range(8):
+            goal = np.array([100, 100, 300, 250, 0.7, 0, 0])
+            ref.reset(episode, dict(variation=[], state=_central_starts(rng), goal_state=goal))
+            for _ in range(25):
+                source = ref.get_state()
+                env.set_state(source)
+                before = get_field(source, "current/observation").numpy()
+                # Absolute float32 actions check that their control runs in float64, as the source's does.
+                actions = _gentle_actions(before, relative, rng).astype(np.float64 if relative else np.float32)
+                got, want = env.step(torch.from_numpy(actions)), ref.step(actions)
+                after = get_field(want["state"], "current/observation").numpy()
+                clear = _inner(before) & _inner(after)
+                error = np.abs(get_field(got["state"], "current/observation").numpy() - after).max(1)
+                worst = max(worst, float(error[clear].max(initial=0.0)))
+                clear_steps += int(clear.sum())
+                contacts += int(get_field(want["state"], "current/contacts").numpy()[clear].sum())
         print(
-            f"{case} {backend}: {inner_steps} steps clear of the walls, {contacts} contacts, largest error {worst:.3g}"
+            f"{case} {backend}: {clear_steps} steps clear of the walls, {contacts} contacts, largest error {worst:.3g}"
         )
-        assert inner_steps >= 100 and contacts > 0
+        assert clear_steps >= 300 and contacts > 0, (clear_steps, contacts, worst)
         assert worst <= OPTION_STEP_ATOL, worst
 
 

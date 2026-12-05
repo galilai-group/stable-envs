@@ -283,7 +283,9 @@ class DelegatedSemantics:
                     f"{type(self).__name__}.reset: {key} must be {width} finite numbers or ({self.B}, {width}), "
                     f"got shape {value.shape}"
                 )
-            rows = torch.as_tensor(np.broadcast_to(value, (self.B, width)), dtype=field.dtype, device=field.device)
+            rows = torch.as_tensor(
+                np.array(np.broadcast_to(value, (self.B, width))), dtype=field.dtype, device=field.device
+            )
             set_field(state, key, rows)
         self._simulator.set_state(state)
         return self._simulator.get_state()

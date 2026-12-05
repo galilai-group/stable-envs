@@ -389,16 +389,15 @@ class FetchSemantics:
                 f"achieved_goal and desired_goal must have the same shape; got {tuple(achieved_goal.shape)} "
                 f"and {tuple(desired_goal.shape)}"
             )
-        if isinstance(achieved_goal, torch.Tensor) or isinstance(desired_goal, torch.Tensor):
-            diff = torch.as_tensor(achieved_goal) - torch.as_tensor(desired_goal)
-            # The squares summed in order, as NumPy's norm sums the 3 goal coordinates.
-            square = diff[..., 0] * diff[..., 0]
-            for k in range(1, diff.shape[-1]):
-                square = square + diff[..., k] * diff[..., k]
-            d = square.sqrt()
-            return -(d > task.distance_threshold).to(torch.float32) if task.reward_type == "sparse" else -d
+        device = next((g.device for g in (achieved_goal, desired_goal) if isinstance(g, torch.Tensor)), None)
+        if device is not None:
+            # NumPy's norm on the host, so a tensor gets the source's value bit for bit.
+            achieved_goal, desired_goal = (
+                g.detach().cpu().numpy() if isinstance(g, torch.Tensor) else g for g in (achieved_goal, desired_goal)
+            )
         d = np.linalg.norm(np.asarray(achieved_goal) - np.asarray(desired_goal), axis=-1)
-        return -(d > task.distance_threshold).astype(np.float32) if task.reward_type == "sparse" else -d
+        reward = -(d > task.distance_threshold).astype(np.float32) if task.reward_type == "sparse" else -d
+        return reward if device is None else torch.as_tensor(np.asarray(reward), device=device)
 
     def source_info(self, state):
         """Return gymnasium-robotics' goal-conditioned observation and info for each batch row of ``state``.
