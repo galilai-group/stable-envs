@@ -7,7 +7,7 @@ import torch
 from tensordict import TensorDict, TensorDictBase
 
 from ... import tuning
-from ..._core.state_schema import schema_of
+from ..._core.state_schema import get_field, schema_of, set_field
 from ..._execution import host_render
 from ..._execution.backends import BackendPair
 from ..._execution.protocol import StepPipeline, step_pipeline
@@ -116,6 +116,25 @@ def _drawn(key):
     if key.startswith(("anchor/variation/", "owned/variation/")):
         return key.endswith(("/current/value", "/current/type"))
     return key in DRAWN_LEAVES
+
+
+def source_info(get, n_steps):
+    """The info of the source step for each batch row: ``get(name)`` returns the ``(N, ...)`` host array of a State field.
+
+    The keys and values are those of diffusion_policy's ``PushTEnv._get_info``.
+    """
+    agent, block = "current/body/agent", "current/body/block"
+    n = get(agent + "/position").shape[0]
+    goal = "owned/variation/goal"
+    return {
+        "pos_agent": get(agent + "/position").reshape(n, 2),
+        "vel_agent": get(agent + "/velocity").reshape(n, 2),
+        "block_pose": np.concatenate([get(block + "/position").reshape(n, 2), get(block + "/angle").reshape(n, 1)], 1),
+        "goal_pose": np.concatenate(
+            [get(goal + "/position/current/value").reshape(n, 2), get(goal + "/angle/current/value").reshape(n, 1)], 1
+        ),
+        "n_contacts": np.ceil(get("current/contacts").reshape(n) / n_steps).astype(np.int64),
+    }
 
 
 #: Shipped CUDA render switch point of PushT and PushTDiscrete: the smallest batch that draws with the Triton
@@ -283,6 +302,66 @@ class PushT(Env):
 
     def _step(self, actions, *, active=None):
         return self._simulator.step(actions, active=active)
+
+    def goal_render_state(self, state):
+        """Return a RenderState of the source's goal image for each batch row of ``state``.
+
+        The source reset puts the agent and the block at the goal state, steps the physics once and draws its goal
+        image. The reset records that scene, and the State keeps it in ``anchor/goal_scene/...``: the drawn body
+        fields and up to ``GOAL_SEGMENTS`` contact segments. The RenderState holds it in the drawn fields, with the
+        action marker of the reset. A row whose goal scene has more contact segments is drawn again from its reset
+        fields on a CPU source environment. ``render`` draws the result, and ``set_state`` refuses it.
+        """
+        from .simulation.numeric import DRAWN_BODY, GOAL_SEGMENTS
+
+        self._check_open("goal_render_state")
+        schema = schema_of(state) if isinstance(state, TensorDictBase) else None
+        if schema is None or schema.name != "PushT":
+            raise TypeError(f"{type(self).__name__}.goal_render_state needs a full PushT State")
+        goal = state.clone()
+        get = lambda name: get_field(state, name)  # noqa: E731
+        for name in ("agent", "block"):
+            for field in DRAWN_BODY:
+                set_field(goal, f"current/body/{name}/{field}", get(f"anchor/goal_scene/{name}/{field}"))
+        for key in ("latest_present", "latest/value", "latest/type"):
+            set_field(goal, "current/" + key, get("anchor/" + key))
+        count = get("anchor/goal_scene/render_segment_count").clone()
+        segments = torch.zeros_like(get("current/render_segments"))
+        segments[:, :GOAL_SEGMENTS] = get("anchor/goal_scene/render_segments")
+        over = torch.nonzero(count > GOAL_SEGMENTS).reshape(-1).tolist()
+        if over:
+            anchor = {name: get(name).cpu().numpy() for name in schema.names if name.startswith("anchor/")}
+            for i in over:
+                scene = self._simulator.template.goal_scene({k: v[i] for k, v in anchor.items()})
+                segments[i] = torch.from_numpy(scene["render_segments"]).to(segments.device)
+                count[i] = int(scene["render_segment_count"])
+        set_field(goal, "current/render_segments", segments)
+        set_field(goal, "current/render_segment_count", count)
+        return self.to_render_state(goal)
+
+    def source_info(self, state):
+        """Return the info of the source step for each batch row of ``state``.
+
+        The keys are those of diffusion_policy's PushT: ``pos_agent``, ``vel_agent``, ``block_pose`` (position and
+        angle), ``goal_pose`` and ``n_contacts``, the contact points of the step divided by its physics substeps
+        and rounded up. ``goal_pose`` is the goal position and angle of the State's current variation, which is
+        where the source reads it.
+        """
+        from ..._core.state_schema import get_field
+        from ..._core.tensordicts import host_arrays_tensordict
+
+        self._check_open("source_info")
+        schema = schema_of(state) if isinstance(state, TensorDictBase) else None
+        if schema is None or schema.name != "PushT":
+            raise TypeError(
+                f"{type(self).__name__}.source_info needs a full PushT State from get_state, reset or step"
+            )
+        schema.validate(state, finite=True)
+        source = self._simulator.template.env
+        n_steps = int(1 / (source.dt * source.control_hz))
+        host = state.cpu()
+        values = source_info(lambda name: get_field(host, name).numpy(), n_steps)
+        return host_arrays_tensordict(values, int(state.batch_size[0]), self.device)
 
     def _host_step(self, actions, move):
         """One step on the Numba host physics: ``move`` builds the result from its host arrays; None elsewhere.
