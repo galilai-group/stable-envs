@@ -10,6 +10,7 @@ from tensordict import TensorDict
 import stable_envs as snv
 from stable_envs import spaces
 from stable_envs._core.seeding import row_seed
+from stable_envs._core.state_schema import unfold
 from tests.helpers.counter_env import Counter, PipelinedCounter
 
 pytestmark = pytest.mark.unit
@@ -353,6 +354,59 @@ def test_family_int_seed_with_rows_matches_reset(name, kwargs, options, device):
         ref.set_state(before)
         for got, expected in zip(after, _rollout(ref, actions), strict=True):
             _rows_equal(got, expected, ~rows, history)
+
+
+def _physical_rows_equal(actual, expected, rows, history, caches):
+    """``_rows_equal`` over the unfolded fields; a solver cache whose width differs between the States is skipped.
+
+    A family can size a solver cache for the variation of the batch; ``test_pusht_rows.py`` compares PushT's.
+    """
+    actual, expected = unfold(actual), unfold(expected)
+    ours, theirs = set(actual.keys(True, True)), set(expected.keys(True, True))
+    skip = {
+        key
+        for key in ours & theirs
+        if "/".join((key,) if isinstance(key, str) else key).startswith(caches)
+        and actual.get(key).shape != expected.get(key).shape
+    }
+    keep = sorted((ours | theirs) - skip, key=str)
+    _rows_equal(actual.select(*keep, strict=False), expected.select(*keep, strict=False), rows, history)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("name,kwargs,options", FAMILIES)
+def test_family_rows_reset_after_every_leaf_varies(name, kwargs, options, device):
+    """A partial reset with the default variation keeps rows whose variation drew every leaf, and its rows match a
+    full reset; the State then restores."""
+    rng = np.random.default_rng(6)
+    every = {"options": {"variation": ["all"]}}
+    with (
+        snv.make(name, num_envs=5, device=device, **kwargs) as env,
+        snv.make(name, num_envs=5, device=device, **kwargs) as ref,
+    ):
+        history, caches = env.state_history_leaves, tuple(env.state_solver_caches)
+        env.reset(seed=3, **every)
+        for _ in range(3):
+            env.step(_actions(env, rng), frames=None)
+        before, variation = env.get_state(), env.get_variation().clone()
+        rows = torch.tensor([False, True, False, True, True])
+        state = env.reset(41, rows=rows)
+        _physical_rows_equal(state, before, ~rows, history, caches)
+        _rows_equal(env.get_variation(), variation, ~rows)
+        ref.reset(seed=3, **every)
+        ref.set_state(before)
+        _physical_rows_equal(state, ref.reset(seed=41), rows, history, caches)
+        _rows_equal(env.get_variation(), ref.get_variation(), rows)
+        env.set_state(state)
+        _rows_equal(env.get_state(), state, slice(None), history)
+        actions = [_actions(env, rng) for _ in range(HORIZON)]
+        after = _rollout(env, actions)
+        for got, expected in zip(after, _rollout(ref, actions), strict=True):
+            _physical_rows_equal(got, expected, rows, history, caches)
+        ref.reset(seed=3, **every)
+        ref.set_state(before)
+        for got, expected in zip(after, _rollout(ref, actions), strict=True):
+            _physical_rows_equal(got, expected, ~rows, history, caches)
 
 
 @pytest.mark.parametrize("device", DEVICES)

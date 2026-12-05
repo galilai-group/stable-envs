@@ -681,8 +681,16 @@ class Env:
                     raise ValueError(f"{where}: the State fields differ from the live State: {names}")
                 if not bool(mask.any()):
                     return
-                state = splice_rows(mask, state, live, self.state_history_leaves)
+                state = self._splice_states(mask, state, live)
         self._set_state(state)
+
+    def _splice_states(self, rows: torch.Tensor, fresh: State, kept: State) -> State:
+        """A State with the batch ``rows`` (a bool mask) of ``fresh`` and the other rows of ``kept``.
+
+        A family overrides this hook when the width of a State field depends on the rows, such as a contact cache
+        sized for the body shapes of the batch.
+        """
+        return splice_rows(rows, fresh, kept, self.state_history_leaves)
 
     def _set_state(self, state: State) -> None:
         """Restore every row from a full state; a family overrides this hook, not ``set_state``."""
@@ -1669,7 +1677,7 @@ class Env:
                 if n:
                     # A reset can read the State it replaces, such as the last action that PushT draws.
                     self._set_state(before)
-                state = splice_rows(pick, self._reset(group_seed, options), state, self.state_history_leaves)
+                state = self._splice_states(pick, self._reset(group_seed, options), state)
                 current = self.get_variation()
                 variation = torch.where(pick.to(current.device)[:, None], current, variation.to(current.device))
         except BaseException:
