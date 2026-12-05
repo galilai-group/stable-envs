@@ -26,6 +26,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Added
 
+- The Craftax classes have `source_info(state)`: the `Achievements/<name>`, `discount` and, for Craftax-Classic, `score` keys of Craftax's step info, the observation of Craftax's reset and step for the state, and the bool vector of unlocked achievements. It also gives the observation of a reset.
 - `env.set_task(rows, seed, options)` gives the selected rows a new task mid-episode. `OGBCube` and `OGBScene` draw the target of OGBench's data-collection mode, from the row's own generator or from a seed per row, score that target only until the next reset, and keep the mode and target in the new `task/mode` and `task/target/...` state fields. `source_info` then gives the `privileged/target_*` keys. Scene's `controller/site_xpos` also holds the two button top sites. MuJoCo Warp does not support it yet.
 - `env.source_info(state)` returns the info of the upstream library for each batch row of a state, with the upstream keys, as a TensorDict. `OGBCube` and `OGBScene` give OGBench's task-mode keys, such as `proprio/effector_pos` and `privileged/block_0_pos`. `PushT` and `PushTDiscrete` give diffusion_policy's keys, such as `block_pose` and `n_contacts`. The other classes raise `NotImplementedError`.
 - `snv.Fields(state)` reads the fields of a State as attributes, such as `Fields(state).agent.position`. A chain of names reads the one field whose name ends with it. A chain that more than one field name ends with raises `ValueError` that lists the names.

@@ -171,6 +171,8 @@ class Kernel:
             upstream = make_craftax_env_from_name(env_id, auto_reset=False)
             draw = renderer(classic, None if symbolic else upstream._render_fn)
         params = upstream.default_params
+        common = importlib.import_module(f"craftax.{'craftax_classic' if classic else 'craftax'}.envs.common")
+        achievement_info = common.compute_score if classic else common.log_achievements_to_info
         #: ``(variation path, EnvParams field, dtype, default)`` of each per-environment parameter.
         self.params = tuple(
             (path, attr, _dtype(getattr(params, attr)), getattr(params, attr))
@@ -321,6 +323,18 @@ class Kernel:
         def render_blocks(blocks):
             return frames(unpack(blocks)[0][0])
 
+        # The info dict of upstream's step, computed from the state alone, with the observation and achievements.
+        def source_info(blocks):
+            def one(engine, values):
+                instance_params = instance(values, True)
+                info = achievement_info(engine, upstream.is_terminal(engine, instance_params))
+                info["discount"] = upstream.discount(engine, instance_params)
+                info["achievements"] = engine.achievements
+                info["observation"] = upstream.get_obs(engine)
+                return info
+
+            return jax.vmap(one)(*unpack(blocks)[0])
+
         #: Each function and its donated arguments. A name that ends in ``varied`` steps with the parameter
         #: values in the state when ``varied`` is true, and with the defaults otherwise. The step and the
         #: reset donate the live environments: each call writes the next state over the last one.
@@ -329,6 +343,7 @@ class Kernel:
             "unpack": (unpack, ()),
             "frames": (frames, ()),
             "render_blocks": (render_blocks, ()),
+            "source_info": (source_info, ()),
         }
         for varied in (False, True):
             self._functions[("reset", varied)] = (functools.partial(reset_all, varied=varied), (0,))
@@ -530,20 +545,30 @@ class Kernel:
     def render(self, state, instances: Instances) -> torch.Tensor:
         return instances.torch(self._jit("frames", instances)(state[0]))
 
-    def render_state(self, td, device: torch.device) -> torch.Tensor:
-        """Frames of a state TensorDict; batches are padded to a power of two, so few sizes compile."""
+    def _padded(self, name: str, td, device: torch.device):
+        """The outputs of jitted function ``name`` on the blocks of a nonempty state TensorDict, in torch.
+
+        Batches are padded to a power of two, so few sizes compile; the outputs drop the padding rows.
+        """
         n = int(td.batch_size[0])
         blocks = self._torch_blocks(td, device)
-        if n == 0:
-            return torch.empty((0, *self.frame_shape), dtype=torch.uint8, device=device)
         rows = 1 << (n - 1).bit_length()
         if rows != n:
             blocks = [torch.cat([b, b[:1].expand(rows - n, -1)]) for b in blocks]
         instances = self.instances(rows, self.device(device))
-        frames = instances.torch(
-            self._jit("render_blocks", instances)(instances.put(tuple(b.contiguous() for b in blocks)))
-        )
-        return frames if rows == n else frames[:n]
+        out = instances.torch(self._jit(name, instances)(instances.put(tuple(b.contiguous() for b in blocks))))
+        return out if rows == n else jax.tree.map(lambda x: x[:n], out)
+
+    def render_state(self, td, device: torch.device) -> torch.Tensor:
+        """Frames of a state TensorDict."""
+        if int(td.batch_size[0]) == 0:
+            self._torch_blocks(td, device)
+            return torch.empty((0, *self.frame_shape), dtype=torch.uint8, device=device)
+        return self._padded("render_blocks", td, device)
+
+    def source_info(self, td, device: torch.device) -> dict[str, torch.Tensor]:
+        """Upstream's step info, observation and achievements of each row of a nonempty state TensorDict."""
+        return self._padded("source_info", td, device)
 
 
 @functools.cache

@@ -25,6 +25,18 @@ Craftax-Classic reimplements [Crafter](https://github.com/danijar/crafter) ([Haf
 
 The `Pixels` and `Symbolic` classes use the same game, but a `Symbolic` class returns the game's symbolic vector as `observation`.
 
+`env.source_info(state)` returns, for each batch row of a state, the values that Craftax's step and reset return besides the state:
+
+| Key | Value |
+|---|---|
+| `Achievements/<name>`, such as `Achievements/collect_wood` | the info of Craftax's step: 100.0 when the episode is over and the achievement is unlocked, else 0.0 |
+| `discount` | the info of Craftax's step: 0.0 when the episode is over, else 1.0 |
+| `score` | Craftax-Classic only, the info of Craftax's step: the geometric mean of the achievement values with an offset of 1 |
+| `observation` | the observation of Craftax's reset and step for the state: the symbolic vector of a `Symbolic` class, the float pixel image of a `Pixels` class |
+| `achievements` | the bool vector of the unlocked achievements in the state, in Craftax's `Achievement` order |
+
+The method reads only the state, so it gives the observation of a reset, which `reset` does not return. Each row uses the `EnvParams` values that its state holds. The info keys and `achievements` equal Craftax's values bit for bit. The method computes `observation` in a separate XLA program, which can round float32 values in the last bit differently from Craftax's step: the largest difference measured is 1.2e-7. The symbolic `observation` of a step result has no such difference.
+
 ## Simulation
 
 The whole batch is one stacked JAX pytree that one jitted `vmap` steps. [Batch row](../terms.md#batch-row) `i` follows the stable-worldmodel `CraftaxWrapper` with seed `seed + i`. When the environment is built, stable-envs turns off JAX's GPU memory preallocation, so that Torch keeps its GPU memory. See [JAX GPU memory](../environment-variables.md#jax-gpu-memory).
