@@ -28,7 +28,11 @@ The action has seven values:
 | 4 | engine throttle | [0, 1] |
 | 5, 6 | engine gimbal in x and y | [-1, 1] |
 
-PyFlyt sets `env_complete` when the rocket lands on the pad at a low speed, and the step output reports it as `success`.
+PyFlyt sets `env_complete` when the rocket lands on the pad at a low speed, and the step output reports it as `success`. The step outputs `out_of_bounds` and `fatal_collision` are the other two flags of the task's step info. A flag stays set until the next reset.
+
+`env.source_info(state)` returns the task's step info for each batch row of a state: the bool flags `out_of_bounds`, `fatal_collision` and `env_complete`, and `observation`, the 30 values that the task's `reset` and `step` return. The method reads only the state, so it also gives the observation of a reset. It accepts a state of the simulation backend of the environment.
+
+The task's reset draws a goal image: the rocket upright at (0, 0, 1.5) above the pad, with the colors of the reset and the flame off, from the rocket's camera at that pose. The task keeps the image in the `goal` key of its info. `env.goal_render_state(state)` returns a render state of that scene for each batch row, and `env.render` draws it. At the task's render resolution of 480 and supersample 1, these frames equal the task's goal image byte for byte.
 
 ## Simulation
 
@@ -47,7 +51,9 @@ The Numba backend models the rocket as one rigid body, as PyBullet does: all its
 
 The thrust noise of each environment comes from its own PCG64 generator, which the reset seeds as the source does. The same seed gives the same start state and the same noise as PyFlyt. The state holds the position in each generator, so `set_state` restores the noise exactly.
 
-The state of the Numba backend holds the physical values of the kernel and the PCG64 state of each noise generator (`physics/*`), the variation values and the drawn colors. The renderers read the same `current/*` and `render/*` leaves as with the PyBullet backend, so a state with the same poses and colors draws the same frames. `set_state` copies the values and does not replay the episode. The Numba backend accepts only `agent_hz=40`, the registered value. Use `simulation_backend="pybullet"` for the replay-backed state that is exact to the source, or for another `agent_hz`.
+The state of the Numba backend holds the physical values of the kernel and the PCG64 state of each noise generator (`physics/*`), the variation values and the drawn colors. The renderers read the same `current/*` and `render/*` leaves as with the PyBullet backend, so a state with the same poses and colors draws the same frames. `set_state` copies the values and does not replay the episode. Use `simulation_backend="pybullet"` for the replay-backed state that is exact to the source.
+
+`simulator_config={"agent_hz": hz}` sets the agent rate on every backend. PyFlyt accepts each `hz` that divides 120. A step is `120 / hz` aviary steps, and the step limit is `hz` times `max_duration_seconds`.
 
 ### PyBullet backend
 
