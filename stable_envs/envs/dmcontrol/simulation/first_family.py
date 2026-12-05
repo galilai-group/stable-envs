@@ -177,10 +177,9 @@ class ReacherAdapter(DMCInstances):
         make = partial(_make_reacher, **task_arguments(key))
         super().__init__(key, num_envs, device, seed, make, _REACHER_CORE)
 
-    @staticmethod
-    def source_extras(env):
+    def _info(self, env, instance):
         """``finger_position``: the x and y of the ``finger`` geom, as dm_control's ``finger_to_target`` reads it."""
-        return {"finger_position": env.physics.named.data.geom_xpos["finger", :2].copy()}
+        return None, {"finger_position": env.physics.named.data.geom_xpos["finger", :2].copy()}
 
 
 class ReacherBatch:
@@ -203,7 +202,7 @@ class ReacherBatch:
         return np.concatenate([self.qpos, self._to_target(), self.qvel], axis=1, dtype=np.float32)
 
     def info(self):
-        return None
+        return None, {"finger_position": self.geom_xpos[:, self.finger, :2]}
 
 
 FIRST_FAMILY_BATCH = {

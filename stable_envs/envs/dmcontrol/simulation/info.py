@@ -74,10 +74,8 @@ class SourceInfo:
             if info is not None:
                 success, extra = info
                 out.update({key: np.asarray(value).copy() for key, value in extra.items()})
-                out["success"] = np.asarray(success, np.float64)
-            extras = getattr(self.adapter, "source_extras", None)
-            if extras is not None:
-                out.update(extras(self.env))
+                if success is not None:
+                    out["success"] = np.asarray(success, np.float64)
             out.setdefault("qpos", np.asarray(self.env.physics.data.qpos, np.float64).copy())
             out.setdefault("qvel", np.asarray(self.env.physics.data.qvel, np.float64).copy())
             out["score"] = np.asarray(values["task", "cumulative_reward"][i, 0] / 1000.0, np.float64)

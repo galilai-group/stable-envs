@@ -59,8 +59,11 @@ def test_task_outputs_match_source_after_steps_and_resets(key):
                     assert actual_info is None
                 else:
                     success, fields = actual_info
-                    expected = torch.tensor([v[0] for v in infos], dtype=torch.float64)
-                    torch.testing.assert_close(success, expected, equal_nan=True)
+                    if infos[0][0] is None:
+                        assert success is None
+                    else:
+                        expected = torch.tensor([v[0] for v in infos], dtype=torch.float64)
+                        torch.testing.assert_close(success, expected, equal_nan=True)
                     assert set(fields) == set(infos[0][1])
                     for name, values in fields.items():
                         expected = torch.as_tensor(np.stack([v[1][name] for v in infos]))

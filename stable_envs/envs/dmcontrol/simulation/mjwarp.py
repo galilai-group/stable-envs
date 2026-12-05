@@ -544,7 +544,9 @@ class DMCWarpAdapter(SimulatorAdapter):
         values = {"observation": self._task.observation(s), "reward": self._task.reward(s)}
         info = self._task.info(s)
         if info is not None:
-            values["success"], values["info"] = info
+            success, values["info"] = info
+            if success is not None:
+                values["success"] = success
         return values
 
     def _task_values(self, full):

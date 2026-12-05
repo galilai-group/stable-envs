@@ -210,6 +210,9 @@ class DMCReference:
                 },
                 [self.num_envs],
             )
+        if self.domain == "reacher":
+            finger = torch.as_tensor(np.stack([row["finger_pos"] for row in infos]))
+            result["info"] = TensorDict({"finger_position": finger}, [self.num_envs])
         return result
 
     @property

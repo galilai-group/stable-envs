@@ -72,7 +72,8 @@ class ReacherQPosAdapter(ReacherAdapter):
     def _info(self, env, instance):
         physics = env.physics
         success = float(env.task.matched(physics.data.qpos))
-        return success, {"qpos": physics.data.qpos.copy(), "qvel": physics.data.qvel.copy()}
+        _, finger = super()._info(env, instance)
+        return success, {"qpos": physics.data.qpos.copy(), "qvel": physics.data.qvel.copy(), **finger}
 
 
 class ReacherQPosBatch(ReacherBatch):
@@ -84,7 +85,8 @@ class ReacherQPosBatch(ReacherBatch):
         return has & np.all(np.abs(self.qpos - target) < QPOS_THRESHOLD, axis=1)
 
     def info(self):
-        return np.zeros(len(self.qpos)), {"qpos": self.qpos, "qvel": self.qvel}
+        _, finger = super().info()
+        return np.zeros(len(self.qpos)), {"qpos": self.qpos, "qvel": self.qvel, **finger}
 
 
 QPOS_BATCH = {"reacher-qpos_match": ReacherQPosBatch}
