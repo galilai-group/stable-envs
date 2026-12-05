@@ -5,7 +5,7 @@ import torch
 from tensordict import TensorDict
 
 from . import triton_physics
-from .batch import PushTBatchAdapter
+from .batch import PushTBatchAdapter, control_targets
 
 
 class PushTTritonAdapter(PushTBatchAdapter):
@@ -53,6 +53,7 @@ class PushTTritonAdapter(PushTBatchAdapter):
             self._kernel_geometry,
             target.contiguous(),
             self._circle,
+            self._damping,
             self._everyone if everyone else active.to(torch.uint8),
             self._contacts,
             self._fixed["current/render_segment_count"],
@@ -85,8 +86,8 @@ class PushTTritonAdapter(PushTBatchAdapter):
             relative = torch.stack((polar[:, 0] * theta.cos(), polar[:, 0] * theta.sin()), 1).to(torch.float32)
         else:
             relative = actions
-        target = (self._body[:, 0, :2].to(relative.dtype) + relative * 100).to(torch.float64)
-        self._physics(target, relative.dtype == torch.float32, active, everyone)
+        target, single = control_targets(self._body[:, 0, :2], relative, self._relative)
+        self._physics(target, single, active, everyone)
         width = self._history_width() + 1
         if width > self._actions.shape[1]:
             capacity = max(16, 2 * self._actions.shape[1])

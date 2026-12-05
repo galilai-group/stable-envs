@@ -8,7 +8,7 @@ import torch
 from tensordict import TensorDict
 
 from ..._core.physics import state_key
-from ..._core.state_schema import StateSchema, get_field, schema_of
+from ..._core.state_schema import StateSchema, get_field, schema_of, set_field
 from ..._execution.protocol import StepPipeline, host_step, step_pipeline
 from ...env import check_drawn_fields
 from ...spaces import Box, Dict
@@ -28,6 +28,7 @@ class DelegatedSemantics:
     simulation_backends: tuple[str, ...] = ("native", "mjwarp")
     state_solver_caches = ("warmstart",)
     action_dtype = torch.float64
+    extra_reset_options = ("qpos", "qvel")
     action_low, action_high = -1.0, 1.0
     execution_mode = "AUTO_NATIVE_MJWARP"
     #: The simulator key; the domain when empty.
@@ -256,7 +257,36 @@ class DelegatedSemantics:
 
     def _reset(self, seed=None, options=None):
         self.draw_reset_values(seed, options)
-        return self._simulator.reset(seed)
+        state = self._simulator.reset(seed)
+        if options and {"qpos", "qvel"} & options.keys():
+            state = self._start_from(state, options)
+        return state
+
+    def _start_from(self, state, options):
+        """Give the reset State the joint positions and velocities of ``options["qpos"]`` and ``options["qvel"]``.
+
+        As a dm_control caller that writes ``physics.data.qpos`` and ``qvel`` after the reset and calls
+        ``physics.forward()``, the episode then starts from these values; the time, the warm start and the task's
+        episode draws stay those of the reset. Each option is one row for every environment or one row per
+        environment.
+        """
+        if not {"qpos", "qvel"} <= options.keys():
+            raise ValueError(f"{type(self).__name__}.reset: the qpos and qvel options go together")
+        state = state.clone()
+        for key in ("qpos", "qvel"):
+            field = get_field(state, key)
+            value = options[key]
+            value = np.asarray(value.detach().cpu() if torch.is_tensor(value) else value, np.float64)
+            width = field.shape[1]
+            if value.shape not in ((width,), (self.B, width)) or not np.isfinite(value).all():
+                raise ValueError(
+                    f"{type(self).__name__}.reset: {key} must be {width} finite numbers or ({self.B}, {width}), "
+                    f"got shape {value.shape}"
+                )
+            rows = torch.as_tensor(np.broadcast_to(value, (self.B, width)), dtype=field.dtype, device=field.device)
+            set_field(state, key, rows)
+        self._simulator.set_state(state)
+        return self._simulator.get_state()
 
     def get_state(self):
         self._check_open("get_state")
@@ -311,7 +341,8 @@ class DelegatedSemantics:
         from the State's positions, velocities, episode model entries and physics variation, forwarded as
         dm_control's reset forwards them. The acceleration sensors (``touch``, ``imu`` and ``force_torque``) are
         those of that forward pass: after a step, dm_control gives the values of the start of the last physics
-        substep, which the ``observation`` output of ``step`` has.
+        substep, which the ``observation`` output of ``step`` has. The Reacher classes also give
+        ``finger_position``, the x and y of the finger geom, from which dm_control computes ``to_target``.
         """
         self._check_open("source_info")
         self._validate_state(state)

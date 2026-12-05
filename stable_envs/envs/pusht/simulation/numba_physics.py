@@ -432,6 +432,7 @@ def _instance(
     enabled,
     target,
     single,
+    damping,
     circle,
     lines,
 ):
@@ -485,9 +486,12 @@ def _instance(
             for k in range(broadphase.SHAPES):
                 moving[broadphase.SHAPES * i + k, 0] = vel[i, 0]
                 moving[broadphase.SHAPES * i + k, 1] = vel[i, 1]
-            # Pymunk applies Space.damping to dynamic bodies after integrating positions.
+            # Pymunk applies Space.damping to dynamic bodies after integrating positions. Its velocity update adds
+            # the zero force term, which turns a zero velocity positive.
             if inverse[i, 0] > 0:
-                vel[i, 0], vel[i, 1], vel[i, 2] = 0.0, 0.0, 0.0
+                vel[i, 0] = vel[i, 0] * damping + 0.0
+                vel[i, 1] = vel[i, 1] * damping + 0.0
+                vel[i, 2] = body[i, 5] * damping + 0.0
             else:
                 vel[i, 2] = body[i, 5]
         _contacts(body, vertices, inverse, radius, enabled, circle, world, out, ids, pairs, tight)
@@ -619,7 +623,7 @@ def visit_order(tree, bounds, tight, velocity, order, active, walls, circle, sha
 @njit(cache=True, inline="always")
 def _advance_instance(
     instance, body, bias, cached, identifiers, tree, bounds, order, vertices, cog, inverse, radius, enabled, target,
-    single, circle, active, counts, lines,
+    single, damping, circle, active, counts, lines,
 ):  # fmt: skip
     if active[instance]:
         total, rows = _instance(
@@ -637,6 +641,7 @@ def _advance_instance(
             enabled[instance],
             target[instance],
             single,
+            damping,
             circle,
             lines[instance],
         )
@@ -646,7 +651,7 @@ def _advance_instance(
 @njit(parallel=True, cache=True)
 def advance_batch(
     body, bias, cached, identifiers, tree, bounds, order, vertices, cog, inverse, radius, enabled, target, single,
-    circle, active, counts, lines,
+    damping, circle, active, counts, lines,
 ):  # fmt: skip
     """Step every ``active`` environment in place.
 
@@ -656,18 +661,18 @@ def advance_batch(
     for instance in prange(body.shape[0]):
         _advance_instance(
             instance, body, bias, cached, identifiers, tree, bounds, order, vertices, cog, inverse, radius, enabled,
-            target, single, circle, active, counts, lines,
+            target, single, damping, circle, active, counts, lines,
         )  # fmt: skip
 
 
 @njit(cache=True)
 def advance_serial(
     body, bias, cached, identifiers, tree, bounds, order, vertices, cog, inverse, radius, enabled, target, single,
-    circle, active, counts, lines,
+    damping, circle, active, counts, lines,
 ):  # fmt: skip
     """``advance_batch`` on the calling thread, without starting the parallel region of one environment."""
     for instance in range(body.shape[0]):
         _advance_instance(
             instance, body, bias, cached, identifiers, tree, bounds, order, vertices, cog, inverse, radius, enabled,
-            target, single, circle, active, counts, lines,
+            target, single, damping, circle, active, counts, lines,
         )  # fmt: skip

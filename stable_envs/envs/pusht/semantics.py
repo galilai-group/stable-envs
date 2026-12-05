@@ -150,7 +150,7 @@ _HISTORY_WIDE = tuple(tuple(name.split("/")) for name in ("history/actions", "hi
 class PushT(Env):
     """Source-aligned continuous PushT with complete, replayable numeric state.
 
-    Actions are relative controls in [-1, 1], not absolute pixel targets.
+    Actions are relative controls in [-1, 1]; with ``relative=False`` they are absolute pixel targets.
     Physics is a port of the source Pymunk contact solver: Numba by default, and Triton or JAX on request. They run
     the same math and differ from Pymunk numerically at contacts. Resets run the source reset. Checkpoints
     restore the solver cache.
@@ -199,13 +199,23 @@ class PushT(Env):
         render_action=False,
         with_target=True,
         simulation_backend="auto",
+        block_cog=None,
+        damping=None,
+        relative=True,
     ):
-        """Select the physics backend.
+        """Select the physics backend and the source's physics options.
 
         ``simulation_backend="auto"`` steps Numba physics on every device. On CUDA, Numba steps on the CPU and
         returns CUDA tensors.
 
         ``"triton"`` (CUDA only), ``"jax"`` or ``"numba"`` selects one backend.
+
+        ``block_cog``, ``damping`` and ``relative`` are arguments of the source's PushT; the first two come from
+        diffusion_policy's PushTEnv. ``block_cog`` is the block's center of gravity ``(x, y)`` in the block's frame; None keeps the
+        center of its shapes. ``damping`` is Pymunk's ``Space.damping``, the fraction of velocity that a body keeps
+        after one second; None keeps the source's 0, so a body stops after each physics substep unless a contact
+        pushes it. ``relative=False`` makes an action the agent's target position in pixels, as in diffusion_policy;
+        the action bounds are then 0 and 512. Every physics backend applies these options.
         """
         _require_extra(type(self).__name__, "pusht", "pymunk", "pygame", "cv2", "numba")
         from .projection import PushTProjection
@@ -218,7 +228,27 @@ class PushT(Env):
             raise ValueError("The source PushT renderer has no supersample setting")
         device = torch.device(Env.resolve_device(device))
         resolution = self.default_size if size is None else size
-        config = dict(resolution=resolution, render_action=render_action, with_target=with_target)
+        if block_cog is not None:
+            block_cog = tuple(float(v) for v in np.asarray(block_cog, np.float64).reshape(-1))
+            if len(block_cog) != 2 or not np.isfinite(block_cog).all():
+                raise ValueError(f"PushT block_cog must be two finite numbers or None, got {block_cog}")
+        if damping is not None:
+            damping = float(damping)
+            if not np.isfinite(damping) or damping < 0:
+                raise ValueError(f"PushT damping must be a finite number >= 0 or None, got {damping}")
+        if type(relative) is not bool:
+            raise ValueError(f"PushT relative must be a bool, got {relative!r}")
+        self.block_cog, self.damping, self.relative = block_cog, damping, relative
+        if not relative and not self.discrete:
+            self.action_low, self.action_high = 0.0, 512.0
+        config = dict(
+            resolution=resolution,
+            render_action=render_action,
+            with_target=with_target,
+            block_cog=block_cog,
+            damping=damping,
+            relative=relative,
+        )
         self.simulation_backend = pusht_backend(device, simulation_backend)
         self.execution_mode = _EXECUTION_MODES[self.simulation_backend]
         # CPU batches step on Numba threads.

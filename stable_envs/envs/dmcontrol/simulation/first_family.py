@@ -177,6 +177,11 @@ class ReacherAdapter(DMCInstances):
         make = partial(_make_reacher, **task_arguments(key))
         super().__init__(key, num_envs, device, seed, make, _REACHER_CORE)
 
+    @staticmethod
+    def source_extras(env):
+        """``finger_position``: the x and y of the ``finger`` geom, as dm_control's ``finger_to_target`` reads it."""
+        return {"finger_position": env.physics.named.data.geom_xpos["finger", :2].copy()}
+
 
 class ReacherBatch:
     """Reacher batch environments."""

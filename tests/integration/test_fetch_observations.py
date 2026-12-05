@@ -205,3 +205,26 @@ def test_mjwarp_observations_follow_its_state(task):
                 error = float((out[key] - info[key]).abs().max())
                 assert error <= 1e-4, (step, key, error)
         assert torch.equal(snv.get_field(out["state"], "task/camera_angle_delta"), camera)
+
+
+@pytest.mark.parametrize("name", ["FetchPush", "FetchReachDense"])
+def test_compute_reward_matches_gymnasium_robotics(name):
+    """``compute_reward`` equals the source's on random goals with leading batch dimensions, for both reward types."""
+    gym.register_envs(gymnasium_robotics)
+    ref = gym.make(f"{name}-v4").unwrapped
+    rng = np.random.default_rng(0)
+    achieved = rng.uniform(1.0, 1.5, (4, 50, 3))
+    # Goals near the achieved goals put about half of the distances under the threshold.
+    desired = achieved + rng.normal(0.0, 0.04, achieved.shape)
+    try:
+        with snv.make(name, num_envs=1) as env:
+            for a, g in ((achieved, desired), (achieved[0, 0], desired[0, 0])):
+                want = ref.compute_reward(a, g, {})
+                got = env.compute_reward(a, g, {})
+                assert type(got) is type(want) and got.dtype == want.dtype and np.array_equal(got, want)
+            tensor = env.compute_reward(torch.from_numpy(achieved), torch.from_numpy(desired), None)
+            assert torch.equal(tensor, torch.from_numpy(ref.compute_reward(achieved, desired, {})))
+            with pytest.raises(ValueError, match="same shape"):
+                env.compute_reward(achieved, desired[..., :2], {})
+    finally:
+        ref.close()

@@ -39,6 +39,8 @@ Each task comes in three classes:
 - `Fetch<Task>Dense` uses the dense reward, the negative distance to the goal.
 - `Fetch<Task>Dict` has the same task and reward as `Fetch<Task>`, and its name matches the stable-worldmodel id `swm/Fetch<Task>Dict-v3`.
 
+`env.compute_reward(achieved_goal, desired_goal, info)` gives the reward of gymnasium-robotics' `compute_reward` for goals of any leading batch shape: `-(d > 0.05)` in float32 for `Fetch<Task>` and `Fetch<Task>Dict`, and `-d` for `Fetch<Task>Dense`, where `d` is the distance between the two goals. It does not read `info`. Goal relabelling, such as hindsight experience replay, calls it with the relabelled goals. NumPy goals give a NumPy array, and tensors give a tensor on the same device.
+
 ## Simulation
 
 `simulation_backend` picks the physics when you construct the environment:

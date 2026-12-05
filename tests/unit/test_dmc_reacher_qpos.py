@@ -118,3 +118,35 @@ def test_target_options():
                 env.reset(options={"target_qpos": bad})
     with pytest.raises(ValueError):
         se.make("DMCReacherQPosMatch", num_envs=1, device="cpu", simulation_backend="mjwarp")
+
+
+@pytest.mark.parametrize("name", ["DMCReacherHard", "DMCReacherQPosMatch"])
+def test_qpos_and_qvel_reset_options_start_each_row_like_dm_control(name):
+    """``qpos``/``qvel`` per row: dm_control's reset, then the joint values written and forwarded, for 200 steps."""
+    num_envs, seed = 3, 7
+    rng = np.random.default_rng(2)
+    qpos, qvel = rng.uniform(-np.pi, np.pi, (num_envs, 2)), rng.uniform(-1, 1, (num_envs, 2))
+    ref = SuiteReference("reacher", "hard", num_envs)
+    try:
+        with se.make(name, num_envs=num_envs, device="cpu") as env:
+            state = env.reset(seed=seed, options={"qpos": qpos, "qvel": qvel})
+            ref.reset(seed)
+            for i, wrapper in enumerate(ref.envs):
+                physics = wrapper.physics
+                physics.data.qpos[:], physics.data.qvel[:] = qpos[i], qvel[i]
+                physics.forward()
+            want = ref.get_state()
+            for key in ("qpos", "qvel", "warmstart", "time"):
+                assert torch.equal(get_field(state, key), want[key]), key
+            for t, action in enumerate(rng.uniform(-1, 1, (200, num_envs, 2))):
+                out = env.step(torch.as_tensor(action), frames=None)
+                want, reward, observation = ref.step(action)
+                assert torch.equal(get_field(out["state"], "qpos"), want["qpos"]), t
+                assert torch.equal(out["reward"], reward), t
+                assert torch.equal(out["observation"], observation), t
+            single = env.reset(seed=seed, options={"qpos": qpos[0], "qvel": qvel[0]})
+            assert torch.equal(get_field(single, "qpos"), torch.as_tensor(np.tile(qpos[0], (num_envs, 1))))
+            with pytest.raises(ValueError, match="go together"):
+                env.reset(seed=seed, options={"qpos": qpos})
+    finally:
+        ref.close()

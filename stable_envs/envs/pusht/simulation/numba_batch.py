@@ -8,7 +8,7 @@ from numba import njit
 from tensordict import TensorDict
 
 from ...._core.tensordicts import build_tensordict
-from .batch import PushTBatchAdapter
+from .batch import PushTBatchAdapter, control_targets
 from .numba_physics import advance_batch, advance_serial
 from .replay_batch import validate_actions
 
@@ -195,6 +195,7 @@ class PushTNumbaAdapter(PushTBatchAdapter):
             *geometry,
             target.cpu().numpy(),
             single,
+            self._damping,
             self._circle,
             active.cpu().numpy(),
             counts,
@@ -284,7 +285,7 @@ class PushTNumbaAdapter(PushTBatchAdapter):
         else:
             relative = actions
         body = host["body"]
-        target = (body[:, 0, :2].astype(relative.dtype) + relative * 100).astype(np.float64)
+        target, single = control_targets(body[:, 0, :2], relative, self._relative)
         counts = np.empty((self.num_envs, 2), np.int64)
         (advance_batch if self.num_envs > 1 else advance_serial)(
             body,
@@ -296,7 +297,8 @@ class PushTNumbaAdapter(PushTBatchAdapter):
             host["tree_order"],
             *host["geometry"],
             target,
-            relative.dtype == np.float32,
+            single,
+            self._damping,
             self._circle,
             active,
             counts,

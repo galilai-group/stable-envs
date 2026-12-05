@@ -61,5 +61,7 @@ def test_source_info_matches_the_wrapper(name):
                         _exact(info[key][i], upstream[key], f"t={t} env {i} {key}")
                     if domain in EXTRA_INFO:
                         _exact(info["success"][i], upstream["success"], f"t={t} env {i} success")
+                    if domain == "reacher":
+                        _exact(info["finger_position"][i], upstream["finger_pos"], f"t={t} env {i} finger_position")
         finally:
             ref.close()

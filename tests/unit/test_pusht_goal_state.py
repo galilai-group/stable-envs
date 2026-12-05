@@ -106,3 +106,49 @@ def test_drawn_scene_segments_equal_the_contact_draw(overlap):
         assert touching > 0 or not overlap
     finally:
         replay.close()
+
+
+def _poses(rng, count):
+    return np.column_stack(
+        [rng.uniform(80, 430, (count, 4)), rng.uniform(0, 2 * np.pi, count), np.zeros((count, 2))]
+    ).astype(np.float64)
+
+
+@pytest.mark.parametrize("name", ["PushT", "PushTDiscrete"])
+@pytest.mark.parametrize("num_envs", [3, 8])
+def test_per_row_start_and_goal_states_follow_the_source(name, num_envs):
+    """``state`` and ``goal_state`` of shape ``(num_envs, 7)`` give each row the source reset with its own row.
+
+    Eight environments reset in worker processes on Linux; three reset in the parent.
+    """
+    from stable_envs.envs.pusht.simulation.task import PushT as SourcePushT
+    from stable_envs.envs.pusht.simulation.task import PushTDiscrete as SourcePushTDiscrete
+
+    rng = np.random.default_rng(num_envs)
+    starts, goals = _poses(rng, num_envs), _poses(rng, num_envs)
+    source = (SourcePushTDiscrete if name == "PushTDiscrete" else SourcePushT)()
+    try:
+        with snv.make(name, num_envs=num_envs, device="cpu") as env:
+            state = env.reset(seed=4, options={"state": starts, "goal_state": goals})
+            frames = env.render(env.goal_render_state(state)).numpy()
+            for i in range(num_envs):
+                observation = source.reset(seed=4 + i, options={"state": starts[i], "goal_state": goals[i]})[0]
+                np.testing.assert_array_equal(
+                    snv.get_field(state, "current/observation")[i].numpy(), observation["state"]
+                )
+                np.testing.assert_array_equal(snv.get_field(state, "anchor/goal/value")[i].numpy(), goals[i])
+                np.testing.assert_array_equal(frames[i], source._goal)
+            # A reset of some rows takes their entries of the per-row options and keeps the other rows.
+            mask = np.zeros(num_envs, bool)
+            mask[1] = True
+            again = env.reset(seed=np.arange(num_envs) + 20, rows=mask, options={"state": goals, "goal_state": starts})
+            observation = source.reset(seed=21, options={"state": goals[1], "goal_state": starts[1]})[0]
+            np.testing.assert_array_equal(snv.get_field(again, "current/observation")[1].numpy(), observation["state"])
+            np.testing.assert_array_equal(snv.get_field(again, "anchor/goal/value")[1].numpy(), starts[1])
+            kept = np.flatnonzero(~mask)
+            for key in ("current/observation", "anchor/goal/value"):
+                assert torch.equal(snv.get_field(again, key)[kept], snv.get_field(state, key)[kept]), key
+            with pytest.raises(ValueError, match="seven finite"):
+                env.reset(seed=0, options={"state": starts[:2]})
+    finally:
+        source.close()

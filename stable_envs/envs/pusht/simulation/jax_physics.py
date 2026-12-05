@@ -265,10 +265,14 @@ def leaf_bounds(body, vertices, radius, enabled):
     return padded.reshape(LEAVES, 4)
 
 
-@partial(jax.jit, static_argnames=("circle_agent", "single"))
-@partial(jax.vmap, in_axes=(0, 0, 0, 0, 0, 0, 0, 0, 0, None, None))
-def advance(body, bias, cached, identifiers, tree, tree_bounds, order, geometry, target, circle_agent, single):
+@partial(jax.jit, static_argnames=("circle_agent", "single", "damping"))
+@partial(jax.vmap, in_axes=(0, 0, 0, 0, 0, 0, 0, 0, 0, None, None, None))
+def advance(
+    body, bias, cached, identifiers, tree, tree_bounds, order, geometry, target, circle_agent, single, damping
+):
     """Step one environment's 10 substeps, as ``numba_physics.advance_batch`` steps it.
+
+    ``damping`` is the velocity factor of a substep (``batch.control_settings``).
 
     The broadphase that orders the solver (``numba_broadphase``) runs on the host through a callback.
     """
@@ -293,8 +297,8 @@ def advance(body, bias, cached, identifiers, tree, tree_bounds, order, geometry,
         moving = jnp.repeat(velocity, SHAPES, axis=0)
         # Pymunk applies Space.damping to dynamic bodies after integrating positions.
         dynamic = inverse[:, 0] > 0
-        velocity = jnp.where(dynamic[:, None], 0.0, velocity)
-        omega = jnp.where(dynamic, 0.0, body[:, 5])
+        velocity = jnp.where(dynamic[:, None], velocity * damping + 0.0 if damping else 0.0, velocity)
+        omega = jnp.where(dynamic, body[:, 5] * damping + 0.0 if damping else 0.0, body[:, 5])
         point, normal, depth, current_ids, pairs = contacts(body, geometry, circle_agent=circle_agent)
         centers = jnp.concatenate((center, jnp.zeros((1, 2))))
         inv = jnp.concatenate((inverse, jnp.zeros((1, 2))))

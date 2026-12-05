@@ -26,6 +26,37 @@ The episode succeeds when both of these are true:
 
 This criterion comes from [DINO-WM](https://arxiv.org/abs/2411.04983).
 
+### Reset options
+
+`reset` accepts the reset options of the source:
+
+- `options["state"]` sets the start state: agent x and y, block x and y, block angle, and agent velocity x and y.
+- `options["goal_state"]` sets the goal state in the same seven values. The reset draws the goal image at this state, and the reward and the success use it.
+
+Each option is seven numbers for every environment, or a `(num_envs, 7)` array with one row for each environment. For an evaluation from a dataset, give the start and the goal of each episode in one reset:
+
+```python
+# needs the pusht extra
+import numpy as np
+import stable_envs as snv
+
+starts = np.array([[100, 100, 200, 250, 0.5, 0, 0], [300, 300, 250, 200, 1.0, 0, 0]], np.float64)
+goals = np.array([[150, 150, 256, 256, np.pi / 4, 0, 0], [350, 350, 256, 256, np.pi / 4, 0, 0]], np.float64)
+with snv.PushT(num_envs=2, device="cpu") as env:
+    state = env.reset(seed=0, options={"state": starts, "goal_state": goals})
+    print(snv.get_field(state, "anchor/goal/value")[:, 0].tolist())  # [150.0, 350.0]
+```
+
+### Physics options
+
+The constructor takes these physics arguments of the source PushT. `block_cog` and `damping` come from Diffusion Policy's `PushTEnv`. Every physics backend applies them.
+
+| Argument | Default | Effect |
+|---|---|---|
+| `block_cog` | `None` | The center of gravity `(x, y)` of the block, in the frame of the block. `None` keeps the center of gravity of its shapes. |
+| `damping` | `None` | Pymunk's `Space.damping`: the fraction of its velocity that a body keeps after one second. `None` keeps the source value 0, so a body stops after each physics substep unless a contact pushes it. |
+| `relative` | `True` | `True` makes an action the offset from the agent position to its target, 100 pixels for each unit. `False` makes an action the target position of the agent in pixels, as in Diffusion Policy. The action bounds are then 0 and 512. |
+
 ## Simulation
 
 stable-envs steps PushT with a port of the Pymunk contact solver, and one call steps all environments. `simulation_backend` picks one of three implementations of the same math:
@@ -42,7 +73,7 @@ With `"numba"` on CUDA, the physics and the live state stay on the CPU, and each
 The port follows Munk2D, the Chipmunk2D fork that pymunk 7.2.0 builds. It uses the same integration, PD control, damping and sequential impulse solver, and these Munk2D details:
 
 - The walls are segments with a radius of 2, and their contacts are Munk2D's segment-polygon contacts. A block pushed hard into a wall can pass through it, as in the source.
-- The PD control of the agent is in float32 for float32 actions, as stable-worldmodel computes it.
+- The PD control of the agent is in float32 for float32 relative actions, as stable-worldmodel computes it. For absolute actions (`relative=False`) it is in float64, as the source subtracts the agent position as a float64 vector.
 - The collision slop and bias come from the Munk2D defaults, which are `float` literals.
 - An arbiter keeps its contacts for 3 steps after its shapes separate, as Munk2D keeps them.
 - The solver visits the shape pairs in the order that Munk2D's bounding-box tree reports them. With 10 solver iterations this order changes the result, so the port replays the tree.

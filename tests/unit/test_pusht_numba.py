@@ -74,7 +74,7 @@ def test_one_step_matches_the_jax_solver(variety):
             before = {name: getattr(env, "_" + name).numpy().copy() for name in names}
             with enable_x64(), jax.default_device(jax.devices("cpu")[0]):
                 expected = [
-                    np.asarray(v) for v in advance(*before.values(), order, geometry, target, env._circle, False)
+                    np.asarray(v) for v in advance(*before.values(), order, geometry, target, env._circle, False, 0.0)
                 ]
             counts = np.zeros((count, 2), np.int64)
             lines = np.zeros((count, 90, 8))
@@ -84,6 +84,7 @@ def test_one_step_matches_the_jax_solver(variety):
                 *geometry,
                 target,
                 False,
+                0.0,
                 env._circle,
                 np.ones(count, np.bool_),
                 counts,
@@ -278,3 +279,109 @@ def test_a_step_without_frames_keeps_the_key_order_of_a_step_with_frames():
         lean, framed = a.step(action, frames=None), b.step(action)
         assert list(lean["state"].keys(True, True)) == list(framed["state"].keys(True, True))
         assert list(lean["state"].keys(True, True)) == list(a.get_state().keys(True, True))
+
+
+#: The source physics options of each case: diffusion_policy's ``block_cog`` and ``damping``, and absolute actions.
+OPTION_CASES = {
+    "block_cog": dict(block_cog=(5.0, -10.0)),
+    "damping": dict(damping=0.5),
+    "damping_high": dict(damping=0.9),
+    "absolute": dict(relative=False),
+    "all": dict(block_cog=(5.0, -10.0), damping=0.9, relative=False),
+}
+OPTION_STARTS = [[300, 300, 200, 250, 0, 0, 0], [256, 160, 256, 256, 0, 0, 0], [180, 215, 256, 230, 0.3, 0, 0]]
+#: Block positions this far from the walls keep every block shape off them, where the port follows Pymunk to rounding.
+INNER = (140.0, 370.0)
+OPTION_STEP_ATOL = 1e-6
+
+
+def _gentle_actions(observation, relative, rng):
+    """Slow pushes from the agent toward the block: offsets of at most 0.3, or targets at most 30 px away."""
+    toward = observation[:, 2:4] - observation[:, :2]
+    noise = rng.normal(0, 0.05, toward.shape)
+    if relative:
+        return np.clip(toward / 100, -0.3, 0.3) + noise
+    return observation[:, :2] + np.clip(toward, -30, 30) + 100 * noise
+
+
+def _option_adapter(backend, config):
+    if backend == "jax":
+        pytest.importorskip("jax")
+        from stable_envs.envs.pusht.simulation.jax_batch import PushTJaxAdapter
+
+        return PushTJaxAdapter(len(OPTION_STARTS), "cpu", 0, config=config)
+    return PushTNumbaAdapter(len(OPTION_STARTS), "cpu", 0, config=config)
+
+
+def _inner(observation):
+    block = observation[:, 2:4]
+    return ((block > INNER[0]) & (block < INNER[1])).all(1)
+
+
+@pytest.mark.parametrize("backend", ["numba", "jax"])
+@pytest.mark.parametrize("case", sorted(OPTION_CASES))
+def test_source_physics_options_track_pymunk(case, backend):
+    """With ``block_cog``, ``damping`` and absolute actions, a step from a Pymunk State takes Pymunk's step.
+
+    The Pymunk owners are the source PushT made with the same options. Each of the 200 steps starts from the
+    source's State, so rounding does not compound. Where the block stays clear of the walls, the step equals the
+    source's to rounding. At a wall, a fast block can pass into it, and there the port differs from Pymunk with
+    every option, as the docs say.
+    """
+    options = OPTION_CASES[case]
+    config = dict(resolution=32, **options)
+    n = len(OPTION_STARTS)
+    reset = dict(
+        variation=[], state=np.array(OPTION_STARTS, np.float64), goal_state=np.array([100, 100, 300, 250, 0.7, 0, 0])
+    )
+    with (
+        closing(_option_adapter(backend, config)) as env,
+        closing(PushTReplayAdapter(n, "cpu", 0, config=config)) as ref,
+    ):
+        ref.reset(0, reset)
+        rng = np.random.default_rng(1)
+        worst, inner_steps, contacts = 0.0, 0, 0
+        for _ in range(200):
+            source = ref.get_state()
+            env.set_state(source)
+            before = get_field(source, "current/observation").numpy()
+            relative = options.get("relative", True)
+            # Absolute float32 actions check that their control runs in float64, as the source's does.
+            actions = _gentle_actions(before, relative, rng).astype(np.float64 if relative else np.float32)
+            got, want = env.step(torch.from_numpy(actions)), ref.step(actions)
+            after = get_field(want["state"], "current/observation").numpy()
+            clear = _inner(before) & _inner(after)
+            error = np.abs(get_field(got["state"], "current/observation").numpy() - after).max(1)
+            worst = max(worst, float(error[clear].max(initial=0.0)))
+            inner_steps += int(clear.sum())
+            contacts += int(get_field(want["state"], "current/contacts").numpy()[clear].sum())
+        print(
+            f"{case} {backend}: {inner_steps} steps clear of the walls, {contacts} contacts, largest error {worst:.3g}"
+        )
+        assert inner_steps >= 100 and contacts > 0
+        assert worst <= OPTION_STEP_ATOL, worst
+
+
+def test_source_physics_options_reach_the_public_class():
+    """The options reach the source owners, the frames and the action bounds; invalid values raise."""
+    import stable_envs as snv
+
+    options = dict(block_cog=(5.0, -10.0), damping=0.5, relative=False)
+    with snv.make("PushT", num_envs=2, device="cpu", **options) as env:
+        assert (env.block_cog, env.damping, env.relative) == ((5.0, -10.0), 0.5, False)
+        assert (env.action_spec.low, env.action_spec.high) == (0.0, 512.0)
+        state = env.reset(seed=3)
+        owners = [owner.env for owner in env._simulator.envs]
+        for owner in owners:
+            assert tuple(owner.block.center_of_gravity) == (5.0, -10.0) and owner.space.damping == 0.5
+            assert owner.relative is False
+        frames = env.render(state).numpy()
+        goals = env.render(env.goal_render_state(state)).numpy()
+        for i, owner in enumerate(owners):
+            np.testing.assert_array_equal(frames[i], owner.render())
+            np.testing.assert_array_equal(goals[i], owner._goal)
+        cog = get_field(state, "current/body/block/center_of_gravity").numpy()
+        np.testing.assert_array_equal(cog, np.tile([5.0, -10.0], (2, 1)))
+    for bad in (dict(block_cog=(1.0, 2.0, 3.0)), dict(damping=-0.1), dict(relative=1)):
+        with pytest.raises(ValueError):
+            snv.make("PushT", num_envs=1, device="cpu", **bad)
