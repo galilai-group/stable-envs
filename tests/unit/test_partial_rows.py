@@ -267,11 +267,45 @@ FAMILIES = [
         id="PyFlytRocketLanding",
     ),
 ]
-#: Families whose partial resets the test with every variation leaf drawn covers.
+
+
+def _every_leaf(env):
+    return ["all"]
+
+
+def _sample_paths(env):
+    return sorted(env.reset_sample_paths)
+
+
+#: Families whose partial resets the test with every variation leaf drawn covers, and the ``variation`` reset
+#: option that draws every leaf that the family's reset can draw.
 VARIED_FAMILIES = [
-    *FAMILIES,
-    pytest.param("OGBCube", {}, None, marks=pytest.mark.family("ogbench"), id="OGBCube"),
-    pytest.param("OGBScene", {}, None, marks=pytest.mark.family("ogbench"), id="OGBScene"),
+    pytest.param("PushT", {}, _every_leaf, marks=pytest.mark.family("pusht"), id="PushT"),
+    pytest.param(
+        "TwoRoom", {"simulation_backend": "numba"}, _every_leaf, marks=pytest.mark.family("navigation"), id="TwoRoom"
+    ),
+    pytest.param("CartPole", {}, _every_leaf, marks=pytest.mark.family("classic"), id="CartPole"),
+    pytest.param("DMCReacher", {}, _every_leaf, marks=pytest.mark.family("dmc"), id="DMCReacher"),
+    pytest.param(
+        "FetchReach", {}, lambda env: sorted(env._reset_keys), marks=pytest.mark.family("fetch"), id="FetchReach"
+    ),
+    pytest.param("CraftaxClassicSymbolic", {}, _sample_paths, marks=pytest.mark.family("craftax"), id="Craftax"),
+    pytest.param(
+        "AntMazeMediumNavigate", {}, _sample_paths, marks=pytest.mark.family("ogbench"), id="AntMazeMediumNavigate"
+    ),
+    pytest.param(
+        "OGBCube", {}, lambda env: env.variation_space.names(), marks=pytest.mark.family("ogbench"), id="OGBCube"
+    ),
+    pytest.param(
+        "OGBScene", {}, lambda env: env.variation_space.names(), marks=pytest.mark.family("ogbench"), id="OGBScene"
+    ),
+    pytest.param(
+        "PyFlytRocketLanding",
+        {"simulation_backend": "numba"},
+        _every_leaf,
+        marks=pytest.mark.family("rocket"),
+        id="PyFlytRocketLanding",
+    ),
 ]
 STEP_FAMILIES = [
     *FAMILIES,
@@ -380,16 +414,16 @@ def _physical_rows_equal(actual, expected, rows, history, caches):
 
 
 @pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("name,kwargs,options", VARIED_FAMILIES)
-def test_family_rows_reset_after_every_leaf_varies(name, kwargs, options, device):
+@pytest.mark.parametrize("name,kwargs,leaves", VARIED_FAMILIES)
+def test_family_rows_reset_after_every_leaf_varies(name, kwargs, leaves, device):
     """A partial reset with the default variation keeps rows whose variation drew every leaf, and its rows match a
-    full reset; the State then restores."""
+    full reset. The spliced State and variation restore, and step as the kept rows did before."""
     rng = np.random.default_rng(6)
-    every = {"options": {"variation": ["all"]}}
     with (
         snv.make(name, num_envs=5, device=device, **kwargs) as env,
         snv.make(name, num_envs=5, device=device, **kwargs) as ref,
     ):
+        every = {"options": {"variation": leaves(env)}}
         history, caches = env.state_history_leaves, tuple(env.state_solver_caches)
         env.reset(seed=3, **every)
         for _ in range(3):
@@ -407,8 +441,10 @@ def test_family_rows_reset_after_every_leaf_varies(name, kwargs, options, device
         _rows_equal(env.get_state(), state, slice(None), history)
         actions = [_actions(env, rng) for _ in range(HORIZON)]
         after = _rollout(env, actions)
+        ref.set_variation(env.get_variation())
+        ref.set_state(state)
         for got, expected in zip(after, _rollout(ref, actions), strict=True):
-            _physical_rows_equal(got, expected, rows, history, caches)
+            _rows_equal(got, expected, slice(None), history)
         ref.reset(seed=3, **every)
         ref.set_state(before)
         for got, expected in zip(after, _rollout(ref, actions), strict=True):
