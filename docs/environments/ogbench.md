@@ -262,6 +262,29 @@ The scene has a cube, a drawer, a window and two button locks. The agent changes
 
 <!-- env: OGBScene -->
 
+#### OGBench options of Cube and Scene
+
+`OGBCube` and `OGBScene` take these OGBench constructor arguments, with the OGBench defaults:
+
+| Argument | Default | Effect |
+| --- | --- | --- |
+| `mode` | `"task"` | `"data_collection"` resets as the OGBench data-collection mode: random start poses, a target drawn at reset, success on that target only, and no goal. `reward_task_id` must then be None. |
+| `terminate_at_goal` | `True` | With `False`, `terminated` is always False. |
+| `success_timing` | `"post"` | With `"pre"`, `reward`, `success` and `terminated` are those of the state before the action. The OGBench single-task environments use `"pre"`. |
+| `permute_blocks` | `True` | Permute the cubes at a task-mode reset. One cube gives the same reset for both values. |
+| `use_oracle_rep` | `False` | With `True`, the goal observation is the OGBench oracle representation. |
+| `physics_timestep`, `control_timestep` | `0.002`, `0.05` | The control timestep must be an integer multiple of the physics timestep. |
+
+`env_type` accepts only `"single"` for Cube and `"scene"` for Scene. Cells with more cubes are not supported yet.
+
+`reset` takes these options:
+
+- `task_id`: an OGBench task from 1 to 5, one for the batch or one for each row.
+- `task_info`: an OGBench task dictionary, one for the batch, a list with one for each row, or one dictionary whose arrays have a leading batch axis. Success is the OGBench success: a cube is at its goal when its position is at most 0.04 from the goal position.
+- `qpos` and `qvel`, and for Scene `button_states`: a stored OGBench state, one for the batch or one row for each row. The reset draws its task and goal, then runs the OGBench `set_state`, `pre_step`, `mj_forward` and `post_step`. Success is False after the reset.
+
+`reset(seed=...)` also takes one seed for each row. `source_info(state)` has the key `observation`, the state vector of the OGBench `compute_observation` with `ob_type="states"`.
+
 ## Limitations
 
 - Cube and Scene are compared with frames from MuJoCo's OpenGL renderer on the model stable-envs compiles, not with a default OGBench install. The [fidelity record](../environments.md#comparison-with-the-upstream-library) of the NVIDIA OpenGL path compares two stable-envs OpenGL instances with the same compiled appearance.

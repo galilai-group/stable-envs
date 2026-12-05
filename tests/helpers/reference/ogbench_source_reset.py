@@ -44,13 +44,14 @@ class _Fixed:
             np.random.set_state(outside)
 
 
-def make(family, seed):
+def make(family, seed, **kwargs):
+    """The OGBench environment of ``family``; ``kwargs`` are further OGBench constructor arguments."""
     base = CubeEnv if family == "Cube" else SceneEnv
     kind = "single" if family == "Cube" else "scene"
 
     class Source(_Fixed, base):
         def __init__(self, seed):
-            base.__init__(self, env_type=kind, ob_type="states", height=224, width=224)
+            base.__init__(self, env_type=kind, ob_type="states", height=224, width=224, **kwargs)
             self.box = ManipSpaceEnv.action_space.fget(self)
             self._reseed(seed)
 
