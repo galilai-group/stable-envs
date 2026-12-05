@@ -96,6 +96,8 @@ class OGBMazeReference:
             self.envs = [_Official(loco, maze, width, height, **(env_kwargs or {})) for _ in range(self.num_envs)]
             self.env_name = None
         self._global_rng = [np.random.RandomState(int(seed) + i).get_state() for i in range(self.num_envs)]
+        # ``(prev_qpos, prev_qvel)`` of each environment: the source's step info, or the qpos and qvel of the reset.
+        self._prev = [None] * self.num_envs
 
     def _in_legacy_rng(self, instance, function, *args, **kwargs):
         outside = np.random.get_state()
@@ -113,6 +115,7 @@ class OGBMazeReference:
             if row is not None:
                 self._global_rng[i] = np.random.RandomState(row).get_state()
             self._in_legacy_rng(i, wrapper.reset, seed=row, options=self._instance_options(i))
+            self._prev[i] = (wrapper.env.data.qpos.copy(), wrapper.env.data.qvel.copy())
         return self.get_state()
 
     def _instance_options(self, instance):
@@ -145,6 +148,10 @@ class OGBMazeReference:
                         "simulator": {
                             "time": torch.tensor([env.data.time], dtype=torch.float64),
                             "warmstart": torch.as_tensor(env.data.qacc_warmstart.copy(), dtype=torch.float64),
+                        },
+                        "output": {
+                            "prev_qpos": torch.as_tensor(self._prev[i][0].copy(), dtype=torch.float64),
+                            "prev_qvel": torch.as_tensor(self._prev[i][1].copy(), dtype=torch.float64),
                         },
                         "task": {
                             "goal_pos": torch.as_tensor(env.model.geom("target").pos.copy(), dtype=torch.float64),
@@ -184,6 +191,7 @@ class OGBMazeReference:
             env.data.time = field("simulator.time").item()
             mujoco.mj_forward(env.model, env.data)
             env.data.qacc_warmstart[:] = field("simulator.warmstart").numpy()
+            self._prev[i] = (field("output.prev_qpos").numpy().copy(), field("output.prev_qvel").numpy().copy())
             env.np_random.bit_generator.state = {
                 "bit_generator": "PCG64",
                 "state": {
@@ -208,6 +216,7 @@ class OGBMazeReference:
         ]
         infos = [o[4] for o in outputs]
         assert all(info["env_name"] == self.env_name for info in infos)
+        self._prev = [(info["prev_qpos"].copy(), info["prev_qvel"].copy()) for info in infos]
         return TensorDict(
             {
                 "state": self.get_state(),

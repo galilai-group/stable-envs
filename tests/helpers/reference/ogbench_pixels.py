@@ -90,6 +90,7 @@ def _maze_trace(seed: int, actions: np.ndarray, device: str) -> tuple[PixelTrace
             for _ in range(prefix):
                 output = source._in_legacy_rng(instance, source.envs[instance].step, np.zeros(2, actions.dtype))
                 assert not (output[2] or output[3])
+                source._prev[instance] = (output[4]["prev_qpos"], output[4]["prev_qvel"])
         initial = source.get_state()
         states, frames, tasks, identities = [], [], [], []
         for step in range(actions.shape[1]):

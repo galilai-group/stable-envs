@@ -1606,19 +1606,21 @@ class MazeSemantics:
     def source_info(self, state):
         """Return OGBench's maze info for each batch row of ``state``, computed from the State.
 
-        The keys are ``"observation"`` (OGBench's state observation, ``get_ob``), ``"xy"``, ``"qpos"``, ``"qvel"``
-        and ``"success"`` (1.0 when ``xy`` is within the goal tolerance of the goal, else 0.0). OGBench returns
-        ``xy``, ``qpos``, ``qvel`` and ``success`` from ``step`` only. The values are those of the State: after a
-        teleport, the step outputs hold the position before the teleport, and with ``success_timing="pre"`` the
-        step's ``success`` is that of the State before the step. ``prev_qpos`` and ``prev_qvel`` are not in a
-        State and are not included.
+        The keys are ``"observation"`` (OGBench's state observation, ``get_ob``), ``"xy"``, ``"qpos"``, ``"qvel"``,
+        ``"prev_qpos"``, ``"prev_qvel"`` and ``"success"`` (1.0 when ``xy`` is within the goal tolerance of the
+        goal, else 0.0). OGBench returns ``xy``, ``prev_qpos``, ``prev_qvel``, ``qpos``, ``qvel`` and ``success``
+        from ``step`` only. The values are those of the State: after a teleport, the step outputs hold the position
+        before the teleport, and with ``success_timing="pre"`` the step's ``success`` is that of the State before
+        the step. ``prev_qpos`` and ``prev_qvel`` are the qpos and qvel before the last step; after a reset, they
+        are the qpos and qvel of the reset.
         """
         from .simulation.maze_batch import humanoid_observation, norm_within
 
         self._check_open("source_info")
         self._validate_state(state)
         names = [name for name, _ in BODIES[self.LOCO][0] + BODIES[self.LOCO][1]]
-        v = self._schema.views(state.cpu(), [*names, "task/goal_pos"], numpy=True)
+        prev = ["output/prev_qpos", "output/prev_qvel"]
+        v = self._schema.views(state.cpu(), [*names, *prev, "task/goal_pos"], numpy=True)
         qpos = np.concatenate([v[name] for name, _ in BODIES[self.LOCO][0]], 1).astype(np.float64)
         qvel = np.concatenate([v[name] for name, _ in BODIES[self.LOCO][1]], 1).astype(np.float64)
         task = self._simulator.task
@@ -1634,6 +1636,8 @@ class MazeSemantics:
             "xy": qpos[:, :2],
             "qpos": qpos,
             "qvel": qvel,
+            "prev_qpos": v["output/prev_qpos"].astype(np.float64),
+            "prev_qvel": v["output/prev_qvel"].astype(np.float64),
             "success": np.where(success, 1.0, 0.0),
         }
         return TensorDict(

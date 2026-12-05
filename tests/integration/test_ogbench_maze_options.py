@@ -214,7 +214,7 @@ def test_source_info_is_the_official_info_of_the_state(cell):
             states.append(_at_goal(states[-1], [0, 2]))
             for state in states[:: len(states) // 8] + states[-1:]:
                 info = env.source_info(state)
-                assert set(info.keys()) == {"observation", "xy", "qpos", "qvel", "success"}
+                assert set(info.keys()) == {"observation", "xy", "qpos", "qvel", "prev_qpos", "prev_qvel", "success"}
                 assert info.batch_size == torch.Size([batch])
                 for key, want in _official_info(ref, state).items():
                     assert info[key].dtype == torch.float64, key
@@ -234,6 +234,47 @@ def test_source_info_is_the_official_info_of_the_state(cell):
                 )
             with pytest.raises(TypeError):
                 env.source_info(env._pack_render_state(states[0]))
+    finally:
+        ref.close()
+
+
+@pytest.mark.parametrize("cell", ("PointMazeTeleportNavigate", "AntMazeMediumNavigate"))
+def test_prev_qpos_and_prev_qvel_follow_the_official_env(cell):
+    """The State holds the official step's ``prev_qpos`` and ``prev_qvel``; ``set_state`` restores them."""
+    batch = 2
+    cls, env, ref = _pair(cell, batch)
+    keys = ("prev_qpos", "prev_qvel")
+    try:
+        with env:
+            state = env.reset(seed=3)
+            compare_state(state, ref.reset(seed=3))
+            info = env.source_info(state)
+            # No step comes before a reset: the values are the qpos and qvel of the reset.
+            for key in keys:
+                assert torch.equal(info[key], info[key[5:]]), key
+            actions = _actions(3, batch, cls.action_dim)
+            states, official = [], []
+            for action in actions:
+                out = _step_without_pixels(env, action)
+                want = ref.step(action)
+                compare_state(out["state"], want["state"])
+                info = env.source_info(out["state"])
+                for key in keys:
+                    np.testing.assert_array_equal(info[key].numpy(), want["info", key].numpy(), err_msg=key)
+                    np.testing.assert_array_equal(out["info", key].numpy(), want["info", key].numpy(), err_msg=key)
+                states.append(out["state"])
+                official.append(want["info"].select(*keys))
+            middle = STEPS // 2
+            env.set_state(states[middle])
+            ref.set_state(states[middle])
+            compare_state(env.get_state(), states[middle])
+            for t in range(middle + 1, STEPS):
+                out = _step_without_pixels(env, actions[t])
+                compare_state(out["state"], ref.step(actions[t])["state"])
+                compare_state(out["state"], states[t])
+                info = env.source_info(out["state"])
+                for key in keys:
+                    np.testing.assert_array_equal(info[key].numpy(), official[t][key].numpy(), err_msg=key)
     finally:
         ref.close()
 

@@ -31,8 +31,15 @@ def test_ogbench_maze_replays_independent_full_state_corpus():
     env = OGBMazeAdapter(3)
 
     def state_at(t):
-        """The stored State at ``t``, folded into the adapter's groups."""
+        """The stored State at ``t``, folded into the adapter's groups.
+
+        The corpus has no ``prev_qpos`` and ``prev_qvel``: they are the qpos and qvel before step ``t - 1``, which
+        that step reports, and at ``t = 0`` the qpos and qvel of the State.
+        """
         values = {key[6:]: torch.from_numpy(data[key][t].copy()) for key in data.files if key.startswith("state/")}
+        for name, now in (("prev_qpos", "position"), ("prev_qvel", "velocity")):
+            prev = data[f"output/info/{name}"][t - 1] if t else data[f"state/root/{now}"][t]
+            values[f"output/{name}"] = torch.from_numpy(prev.copy())
         return env.schema.fold(values, [3])
 
     try:

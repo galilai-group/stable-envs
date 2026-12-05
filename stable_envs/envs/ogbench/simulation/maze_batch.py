@@ -540,6 +540,9 @@ class OGBMazeBatchAdapter(_MazeInstances):
         self._rest_grid = None if self._rest is None else RestGrid(*self._rest)
         self._goal = np.zeros((self.num_envs, 3))
         self._task_id = np.zeros((self.num_envs, 1), np.int64)
+        # The source's ``prev_qpos`` and ``prev_qvel``: before the last step of each environment, or at its reset.
+        self._prev_qpos = np.zeros_like(self._live.qpos)
+        self._prev_qvel = np.zeros_like(self._live.qvel)
         self._all = np.arange(self.num_envs)
         self._last = None
         self._layouts: dict[str, StateLayout] = {}
@@ -553,6 +556,7 @@ class OGBMazeBatchAdapter(_MazeInstances):
         self.sim.reset()
         self.sim.set_physics({"qpos": qpos, "qvel": qvel})
         self._goal[:], self._task_id[:] = goal, task_id
+        self._prev_qpos[:], self._prev_qvel[:] = self._live.qpos, self._live.qvel
         self._last = self._host_groups = None
         return self.get_state()
 
@@ -562,8 +566,11 @@ class OGBMazeBatchAdapter(_MazeInstances):
         if self._host_groups is None:
             host = {"task/goal_pos": self._goal, "task/id": self._task_id, **self._random.columns}
             self._host_groups = self.schema.pack(host, [key for key in self.schema.groups if key != PHYSICS])
-        # The physics group holds qpos, qvel, the time and the warm start, in this order (``maze_schema``).
-        physics = np.concatenate((b.qpos, b.qvel, b.time[:, None], b.qacc_warmstart), 1)
+        # The physics group holds qpos, qvel, the time, the warm start, prev_qpos and prev_qvel, in this order
+        # (``maze_schema``).
+        physics = np.concatenate(
+            (b.qpos, b.qvel, b.time[:, None], b.qacc_warmstart, self._prev_qpos, self._prev_qvel), 1
+        )
         groups = {PHYSICS: physics, **self._host_groups}
         return {group_path(key): groups[key] for key in self.schema.groups}
 
@@ -607,6 +614,7 @@ class OGBMazeBatchAdapter(_MazeInstances):
         )
         self._goal[:] = v["task/goal_pos"]
         self._task_id[:] = v["task/id"]
+        self._prev_qpos[:], self._prev_qvel[:] = v["output/prev_qpos"], v["output/prev_qvel"]
         self._random.load(decoded)
         self._last = self._host_groups = None
 
@@ -670,6 +678,8 @@ class OGBMazeBatchAdapter(_MazeInstances):
         if self.task.success_timing == "pre":
             success = out.success(prev_qpos[:, :2], goal)
         self._advance(actions, ids)
+        rows = slice(None) if ids is self._all else ids
+        self._prev_qpos[rows], self._prev_qvel[rows] = prev_qpos[rows], prev_qvel[rows]
         qpos, qvel = b.qpos.copy(), b.qvel.copy()
         if self.task.success_timing == "post":
             success = out.success(qpos[:, :2], goal)
@@ -739,6 +749,9 @@ class OGBMazeWarpAdapter(_MazeInstances):
         self._task_id = torch.zeros(self.num_envs, 1, device=self.device, dtype=torch.int64)
         self._tol = float(task.goal_tol)
         self._qpos_v, self._qvel_v = self.sim.data("qpos"), self.sim.data("qvel")
+        # The source's ``prev_qpos`` and ``prev_qvel``: before the last step of each environment, or at its reset.
+        self._prev_qpos = torch.zeros(self._qpos_v.shape, **f64)
+        self._prev_qvel = torch.zeros(self._qvel_v.shape, **f64)
         self._teleport = task.teleport is not None
         if self._teleport:
             out = self._outputs
@@ -804,6 +817,8 @@ class OGBMazeWarpAdapter(_MazeInstances):
         self.sim.set_physics({"qpos": qpos, "qvel": qvel})
         self._goal.copy_(torch.from_numpy(goal))
         self._task_id.copy_(torch.from_numpy(task_id))
+        self._prev_qpos.copy_(self._qpos_v)
+        self._prev_qvel.copy_(self._qvel_v)
         self._upload_rng()
         self._last = None
         return self.get_state()
@@ -817,6 +832,8 @@ class OGBMazeWarpAdapter(_MazeInstances):
             **self._split(self._qpos_v, self._qvel_v),
             "simulator/time": d("time")[:, None],
             "simulator/warmstart": d("qacc_warmstart"),
+            "output/prev_qpos": self._prev_qpos,
+            "output/prev_qvel": self._prev_qvel,
             "task/goal_pos": self._goal,
             "task/id": self._task_id,
             **self._rng_columns,
@@ -875,6 +892,8 @@ class OGBMazeWarpAdapter(_MazeInstances):
         )
         self._goal.copy_(torch.from_numpy(v["task/goal_pos"]))
         self._task_id.copy_(torch.from_numpy(v["task/id"]))
+        self._prev_qpos.copy_(torch.from_numpy(v["output/prev_qpos"]))
+        self._prev_qvel.copy_(torch.from_numpy(v["output/prev_qvel"]))
         self._random.load(decoded)
         self._upload_rng()
         self._last = None
@@ -950,6 +969,12 @@ class OGBMazeWarpAdapter(_MazeInstances):
         }
         if self._teleport:
             self._teleport_instances(qpos[:, :2], active)
+        if active is None:
+            self._prev_qpos.copy_(prev_qpos)
+            self._prev_qvel.copy_(prev_qvel)
+        else:
+            torch.where(active[:, None], prev_qpos, self._prev_qpos, out=self._prev_qpos)
+            torch.where(active[:, None], prev_qvel, self._prev_qvel, out=self._prev_qvel)
         if active is not None:
             idle = ~active
             values = {
