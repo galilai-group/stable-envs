@@ -649,8 +649,9 @@ class Env:
 
         The state is copied in, so later changes to ``state`` don't reach the environment. With ``rows``, only the
         selected rows of ``state`` are copied in: a selected row then equals that row after ``set_state(state)``,
-        and the other rows keep their state bit for bit, up to the zero padding of ``state_history_leaves``. A
-        selection of no row changes nothing.
+        and the other rows keep their state bit for bit, up to the zero padding of ``state_history_leaves`` and the
+        slots of a solver cache that the family sizes for its rows (see ``_splice_states``). A selection of no row
+        changes nothing.
 
         Args:
             state: A full state from ``get_state``, ``reset`` or ``step``, with batch size ``(num_envs,)``.
@@ -1620,7 +1621,7 @@ class Env:
         continues its random stream, as ``reset(seed=None)`` does.
 
         With ``rows``, the other rows keep their State and variation bit for bit, up to the zero padding of
-        ``state_history_leaves``. The reset resets the full batch, once for the rows without a seed and once for the
+        ``state_history_leaves`` and the slots of a solver cache that the family sizes for its rows. The reset resets the full batch, once for the rows without a seed and once for the
         others, and copies the selected rows into the kept State and variation. It also reseeds the random streams
         of the other rows that the State doesn't hold. If a reset raises, the State and variation stay as they were.
 

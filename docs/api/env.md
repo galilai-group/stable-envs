@@ -82,7 +82,7 @@ Returned states and frames own their memory, and later calls leave them unchange
 
 ## Some batch rows
 
-`reset(seed, options, rows=rows)` starts a new episode in the rows that `rows` selects. `step(actions, rows=rows)` steps only those rows. `set_state(state, rows=rows)` copies only those rows of a full `B`-row state into the environment: a selected row then equals that row after `set_state(state)`. `rows` is a `(B,)` bool mask or a sequence of row indices. The other rows keep their state, and with `reset` also their variation, bit for bit, up to the zero padding of the history leaves (`state_history_leaves`, such as the PushT action history). A selection of no row changes nothing: `reset` returns the State, and `step` returns outputs with every row held.
+`reset(seed, options, rows=rows)` starts a new episode in the rows that `rows` selects. `step(actions, rows=rows)` steps only those rows. `set_state(state, rows=rows)` copies only those rows of a full `B`-row state into the environment: a selected row then equals that row after `set_state(state)`. `rows` is a `(B,)` bool mask or a sequence of row indices. The other rows keep their state, and with `reset` also their variation, bit for bit, up to the zero padding of the history leaves (`state_history_leaves`, such as the PushT action history). PushT sizes its contact cache for the body shapes of all rows. Thus a partial reset or restore can move the cache of the other rows to different slots, but the cached values do not change. A selection of no row changes nothing: `reset` returns the State, and `step` returns outputs with every row held.
 
 ```python
 env = snv.CartPole(num_envs=4, device="cpu")

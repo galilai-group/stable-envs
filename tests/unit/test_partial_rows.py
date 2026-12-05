@@ -267,6 +267,12 @@ FAMILIES = [
         id="PyFlytRocketLanding",
     ),
 ]
+#: Families whose partial resets the test with every variation leaf drawn covers.
+VARIED_FAMILIES = [
+    *FAMILIES,
+    pytest.param("OGBCube", {}, None, marks=pytest.mark.family("ogbench"), id="OGBCube"),
+    pytest.param("OGBScene", {}, None, marks=pytest.mark.family("ogbench"), id="OGBScene"),
+]
 STEP_FAMILIES = [
     *FAMILIES,
     pytest.param("MSHumanLocomotion", {}, None, marks=pytest.mark.family("mshuman"), id="MSHumanLocomotion"),
@@ -374,7 +380,7 @@ def _physical_rows_equal(actual, expected, rows, history, caches):
 
 
 @pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("name,kwargs,options", FAMILIES)
+@pytest.mark.parametrize("name,kwargs,options", VARIED_FAMILIES)
 def test_family_rows_reset_after_every_leaf_varies(name, kwargs, options, device):
     """A partial reset with the default variation keeps rows whose variation drew every leaf, and its rows match a
     full reset; the State then restores."""
