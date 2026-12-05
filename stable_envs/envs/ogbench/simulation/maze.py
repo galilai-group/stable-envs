@@ -130,6 +130,55 @@ def reset_options(instance, task_ids, task_cells):
     return None
 
 
+def source_state(options, loco, num_envs):
+    """The ``qpos`` and ``qvel`` reset options as ``(num_envs, n)`` float64 arrays, or None when neither is given.
+
+    Each option is one row for every environment or one row per environment, as OGBench's ``set_state`` takes them.
+    """
+    given = [key for key in ("qpos", "qvel") if key in (options or {})]
+    if not given:
+        return None
+    if len(given) != 2:
+        raise ValueError(f"Starting from a source state needs the reset options ['qpos', 'qvel'], got {given}")
+    rows = []
+    for key, fields in zip(("qpos", "qvel"), BODIES[loco][:2]):
+        size = sum(width for _, width in fields)
+        value = options[key]
+        if torch.is_tensor(value):
+            value = value.detach().cpu().numpy()
+        value = np.asarray(value)
+        if value.shape == (size,):
+            value = np.broadcast_to(value, (num_envs, size))
+        if value.shape != (num_envs, size) or value.dtype.kind not in "iuf" or not np.isfinite(value).all():
+            raise ValueError(
+                f"The {key} reset option must be {size} finite numbers or a ({num_envs}, {size}) array, "
+                f"got shape {value.shape}"
+            )
+        rows.append(value.astype(np.float64))
+    return tuple(rows)
+
+
+def start_from(adapter, state, loco, qpos, qvel):
+    """OGBench's ``set_state(qpos, qvel)`` after a reset: ``state`` with these values, restored into ``adapter``.
+
+    The task, the goal, the time and the generators of the reset stay. ``output/prev_qpos`` and ``output/prev_qvel``
+    take the written values, as after a reset. Returns the adapter's State.
+    """
+    schema = maze_schema(loco)
+    for values, (fields, prev) in (
+        (qpos, (BODIES[loco][0], "output/prev_qpos")),
+        (qvel, (BODIES[loco][1], "output/prev_qvel")),
+    ):
+        values = torch.as_tensor(values, dtype=torch.float64, device=state.device)
+        start = 0
+        for name, width in fields:
+            schema.set(state, name, values[:, start : start + width])
+            start += width
+        schema.set(state, prev, values)
+    adapter.set_state(state)
+    return adapter.get_state()
+
+
 # Clearance in world units between the ball and every wall below which an environment takes a full MuJoCo step.
 _REST_CLEARANCE = 1e-3
 

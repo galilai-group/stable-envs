@@ -23,7 +23,16 @@ from ...render import raycast3d as R3
 from ...render.primitives import dot3
 from ...spaces import Box, Dict, Discrete
 from .simulation.execution import make_maze_adapter, maze_backend
-from .simulation.maze import BODIES, PHYSICS, TASK_DEFAULTS, group_path, maze_schema, reset_seeds
+from .simulation.maze import (
+    BODIES,
+    PHYSICS,
+    TASK_DEFAULTS,
+    group_path,
+    maze_schema,
+    reset_seeds,
+    source_state,
+    start_from,
+)
 from .simulation.tasks import maze_task_cells, task_ids
 
 # Shading totals fitted on point-agent interiors, not baked floor pixels.
@@ -1461,7 +1470,7 @@ class MazeSemantics:
     _step_outputs_owned = True
     simulation_backends = ("native", "mjwarp")
     state_solver_caches = ("simulator/warmstart",)
-    extra_reset_options = ("task_id", "task_info")
+    extra_reset_options = ("task_id", "task_info", "qpos", "qvel")
     row_seeds = True
     # A row seed also seeds the row's copy of NumPy's legacy RNG, which takes 32-bit seeds.
     row_seed_limit = 2**32
@@ -1590,11 +1599,20 @@ class MazeSemantics:
         cells directly, as OGBench's option of that name: ``{"init_ij": (i, j), "goal_ij": (i, j)}`` for every
         environment, the same mapping with ``(num_envs, 2)`` cells, or one mapping per environment. Its
         environments get ``task.id`` 0. ``task_id`` takes precedence over ``task_info``, as in OGBench.
+
+        ``qpos`` and ``qvel``, given together, start each environment from that state: one row for every
+        environment, or a ``(num_envs, n)`` array. The reset draws its task and goal as before, then writes the
+        values and runs ``mj_forward``, as OGBench's ``set_state`` after ``reset``. ``output/prev_qpos`` and
+        ``output/prev_qvel`` hold the written values.
         """
         ids, cells = self._task_request(options)
+        start = source_state(options, self.LOCO, self.B)
         reset_seeds(seed, self.B)
         self.draw_reset_values(seed, options)
-        return self._simulator.reset(seed, task_ids=ids, task_cells=cells)
+        state = self._simulator.reset(seed, task_ids=ids, task_cells=cells)
+        if start is None:
+            return state
+        return start_from(self._simulator, state, self.LOCO, *start)
 
     def _task_request(self, options):
         """The ``task_id`` and ``task_info`` reset options as per-environment arrays, or None."""
