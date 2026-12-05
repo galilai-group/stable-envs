@@ -12,16 +12,14 @@ _RESETS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 
 def record_reset(env):
-    """Keep the object start pose that the reset of ``env`` drew; call it after every reset.
+    """Keep the object start position that the reset of ``env`` drew; call it after every reset.
 
-    The comparisons reset without variation, so the camera offset is zero and the object angle is that of its
-    start quaternion about the vertical axis.
+    The comparisons reset without variation, so no ``block.angle`` or ``camera.angle_delta`` is set and both are zero.
     """
     raw = env.unwrapped
-    q = raw.data.qpos
     _RESETS[raw] = dict(
-        initial_object_position=q[15:18].copy() if raw.has_object else None,
-        initial_object_angle=np.array([2 * np.arctan2(q[21], q[18])]) if raw.has_object else None,
+        initial_object_position=raw.data.qpos[15:18].copy() if raw.has_object else None,
+        initial_object_angle=np.zeros(1) if raw.has_object else None,
         camera_angle_delta=np.zeros(2),
     )
 
