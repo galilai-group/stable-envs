@@ -19,8 +19,10 @@ the agent view Miniworld draws with OpenGL through pyglet (``env.render()`` in `
 from __future__ import annotations
 
 import importlib.util
+from collections.abc import Mapping
 from pathlib import Path
 
+import numpy as np
 import torch
 
 if importlib.util.find_spec("miniworld") is None or importlib.util.find_spec("pyglet") is None:
@@ -54,6 +56,13 @@ def _require_fork() -> None:
 
 
 @register
+def _names_no_leaf(variation) -> bool:
+    """Whether a render ``variation`` is None, an empty mapping or rows without columns."""
+    if variation is None or isinstance(variation, Mapping):
+        return not variation
+    return np.asarray(variation.cpu() if torch.is_tensor(variation) else variation).size == 0
+
+
 class MiniWorldMovingBlockWorld(Env):
     """MovingBlockWorld environments stepped in one batch, with complete restorable state and Miniworld's own frames.
 
@@ -165,14 +174,15 @@ class MiniWorldMovingBlockWorld(Env):
         """Draw ``(N, size, size, 3)`` uint8 frames from a state of any batch, or from the live environments.
 
         ``size`` defaults to the env's; ``out`` takes a contiguous uint8 buffer of the frames' shape. Miniworld
-        has no supersampling and no variation, so ``supersample`` other than 1, ``variation`` and ``style``
-        raise. A state batch of at least ``render_worker_min_rows`` rows draws in render workers
-        (``miniworld-render`` tuning path); the frames are the same as drawn in this process.
+        has no supersampling and no variation, so ``supersample`` other than 1 and ``style`` raise, and ``variation``
+        raises unless it names no leaf (None, an empty dict or zero-width rows, as ``get_variation`` returns them).
+        A state batch of at least ``render_worker_min_rows`` rows draws in render workers (``miniworld-render``
+        tuning path); the frames are the same as drawn in this process.
         """
         self._check_open("render")
         if supersample not in (None, 1):
             raise ValueError("Miniworld draws its frames without supersampling")
-        if variation or style is not None:
+        if style is not None or not _names_no_leaf(variation):
             raise ValueError("Miniworld has no Variation; render takes State only")
         size = self.size if size is None else int(size)
         if size < 1:

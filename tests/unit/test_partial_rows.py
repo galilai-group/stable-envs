@@ -490,6 +490,80 @@ def test_a_row_without_a_seed_resets_with_its_own_stream(name, kwargs, options):
             _rows_equal(state[1:2], one.reset(seed=5), [0], history)
 
 
+def _dmc(name):
+    return pytest.param(name, {}, marks=pytest.mark.family("dmc"), id=name)
+
+
+#: Families whose ``render`` takes a full State with ``variation=``. The DM Control classes other than Reacher have
+#: physics leaves that move pixels.
+RENDER_FAMILIES = [
+    pytest.param("TwoRoom", {"simulation_backend": "numba"}, marks=pytest.mark.family("navigation"), id="TwoRoom"),
+    pytest.param("CartPole", {}, marks=pytest.mark.family("classic"), id="CartPole"),
+    *map(
+        _dmc,
+        (
+            "DMCReacherEasy",
+            "DMCCheetahRun",
+            "DMCHopperHop",
+            "DMCWalkerWalk",
+            "DMCHumanoidWalk",
+            "DMCQuadrupedWalk",
+            "DMCBallInCupCatch",
+        ),
+    ),
+    pytest.param("FetchReach", {}, marks=pytest.mark.family("fetch"), id="FetchReach"),
+    pytest.param("AntMazeMediumNavigate", {}, marks=pytest.mark.family("ogbench"), id="AntMazeMediumNavigate"),
+    pytest.param("CraftaxClassicPixels", {}, marks=pytest.mark.family("craftax"), id="Craftax"),
+    pytest.param("RoadsterLoop", {}, marks=pytest.mark.family("roadster"), id="RoadsterLoop"),
+    pytest.param("MSHumanLocomotion", {}, marks=pytest.mark.family("mshuman"), id="MSHumanLocomotion"),
+    pytest.param("MiniWorldMovingBlockWorld", {}, marks=pytest.mark.family("miniworld"), id="MiniWorld"),
+]
+#: Families that keep their variation in the State: ``render(state)`` draws it, and ``variation=`` raises.
+STATE_VARIATION_FAMILIES = [
+    pytest.param("PushT", {}, marks=pytest.mark.family("pusht"), id="PushT"),
+    pytest.param("OGBCube", {}, marks=pytest.mark.family("ogbench"), id="OGBCube"),
+    pytest.param("OGBScene", {}, marks=pytest.mark.family("ogbench"), id="OGBScene"),
+    pytest.param(
+        "PyFlytRocketLanding", {"simulation_backend": "numba"}, marks=pytest.mark.family("rocket"), id="Rocket"
+    ),
+]
+
+
+def _partial_reset(env):
+    """Reset every row with each sampled leaf drawn, then reset rows 0 and 2 with a new seed."""
+    paths = sorted(env.reset_sample_paths)
+    options = {"options": {"variation": paths}} if paths else {}
+    env.reset(seed=3, **options)
+    rows = torch.tensor([True, False, True, False])
+    return env.reset(9, rows=rows, **options), rows
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("name,kwargs", RENDER_FAMILIES)
+def test_family_renders_selected_rows_with_their_variation(name, kwargs, device):
+    """The rows of a partial reset, drawn with their compiled variation rows, a dict of their leaf values or one
+    shared row, give the frames of a render of every row."""
+    with snv.make(name, num_envs=4, device=device, **kwargs) as env:
+        state, rows = _partial_reset(env)
+        variation = env.get_variation().clone()
+        full = env.render(state)
+        picked = state[rows.to(state.device)]
+        selected = variation[rows.to(variation.device)]
+        _rows_equal(env.render(picked, variation=selected), full[rows.to(full.device)], slice(None))
+        leaves = {path: selected[:, start : start + width] for path, start, width in env.variation_space.flat_layout()}
+        _rows_equal(env.render(picked, variation=leaves), full[rows.to(full.device)], slice(None))
+        _rows_equal(env.render(state[2:3], variation=variation[2]), full[2:3], slice(None))
+
+
+@pytest.mark.parametrize("name,kwargs", STATE_VARIATION_FAMILIES)
+def test_state_variation_families_render_selected_rows_and_refuse_a_render_variation(name, kwargs):
+    with snv.make(name, num_envs=4, device="cpu", **kwargs) as env:
+        state, rows = _partial_reset(env)
+        _rows_equal(env.render(state[rows]), env.render(state)[rows], slice(None))
+        with pytest.raises((TypeError, ValueError)):
+            env.render(state[rows], variation=env.get_variation()[rows])
+
+
 @pytest.mark.family("navigation")
 def test_frames_after_partial_reset_and_step():
     rng = np.random.default_rng(5)

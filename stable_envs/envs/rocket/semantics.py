@@ -413,24 +413,25 @@ class PyFlytRocketLanding(frozen.PyFlytRocketLanding):
 
         self._check_open("to_render_state")
         state = self.get_state() if state is None else state
-        rocket_render.host_leaves(state, {**rocket_render.STATE_READS, POSE_KEY: ((13,), True)}, self.B)
+        rocket_render.host_leaves(state, {**rocket_render.STATE_READS, POSE_KEY: ((13,), True)})
         return self._render_state_of(state, size, supersample)
 
     def _render_state_of(self, state, size, supersample):
         """The RenderState of a full state, without the checks of ``to_render_state``."""
         style = self._style_of(state["render", "rgba"])
+        n = int(state.batch_size[0])
         result = TensorDict(
             {
                 ("renderer", "pose"): state[POSE_KEY][:, :13].to(torch.float32).clone(),
                 ("renderer", "style"): style,
                 ("renderer", "size"): torch.full(
-                    (self.B,), self.size if size is None else size, dtype=torch.int64, device=self.device
+                    (n,), self.size if size is None else size, dtype=torch.int64, device=self.device
                 ),
                 ("renderer", "supersample"): torch.full(
-                    (self.B,), self.ss if supersample is None else supersample, dtype=torch.int64, device=self.device
+                    (n,), self.ss if supersample is None else supersample, dtype=torch.int64, device=self.device
                 ),
             },
-            [self.B],
+            [n],
             device=self.device,
         )
         from . import render as rocket_render
@@ -575,7 +576,7 @@ class PyFlytRocketLanding(frozen.PyFlytRocketLanding):
         from . import render as rocket_render
 
         state = self.get_state() if state is None else state
-        leaves = rocket_render.host_leaves(state, rocket_render.STATE_READS, self.B)
+        leaves = rocket_render.host_leaves(state, rocket_render.STATE_READS)
         fields = {key[1]: value.numpy() for key, value in rocket_render.project(leaves).items()}
         args = (fields["source_pose"], fields["camera_pose"], fields["rgba"])
         size = self.size if size is None else size
