@@ -57,13 +57,9 @@ CLASSES = {
     "swm/Piecewise-v0": ("Piecewise", "PiecewiseZones"),
 }
 #: (leaves, leaves mapped by at least one of the two classes)
-EXPECTED_COUNTS = {"swm/TwoRoom-v1": (18, 15), "swm/Piecewise-v0": (21, 19)}
+EXPECTED_COUNTS = {"swm/TwoRoom-v1": (18, 17), "swm/Piecewise-v0": (21, 19)}
 EXPECTED_UNMAPPED = {
-    "swm/TwoRoom-v1": {
-        "task.min_steps": "dead_upstream",
-        "rendering.render_target": "swm_only",
-        "wall.border_color": "swm_only",
-    },
+    "swm/TwoRoom-v1": {"task.min_steps": "dead_upstream"},
     "swm/Piecewise-v0": {"task.min_steps": "dead_upstream", "rendering.render_zones": "swm_only"},
 }
 PAIRS = [(swm_id, cls) for swm_id, classes in CLASSES.items() for cls in classes]

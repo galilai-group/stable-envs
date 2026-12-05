@@ -101,12 +101,55 @@
    "default": 14
   },
   {
+   "path": "rendering.render_target",
+   "type": "Discrete",
+   "reset": false,
+   "n": 2,
+   "start": 0,
+   "default": 0
+  },
+  {
+   "path": "target.color",
+   "type": "RGBBox",
+   "reset": false,
+   "shape": [3],
+   "low": 0,
+   "high": 255,
+   "default": [0, 255, 0]
+  },
+  {
+   "path": "target.radius",
+   "type": "Box",
+   "reset": false,
+   "shape": [1],
+   "low": 7,
+   "high": 14,
+   "default": 7
+  },
+  {
+   "path": "task.min_steps",
+   "type": "Discrete",
+   "reset": false,
+   "n": 100,
+   "start": 15,
+   "default": 25
+  },
+  {
    "path": "wall.axis",
    "type": "Discrete",
    "reset": false,
    "n": 2,
    "start": 0,
    "default": 1
+  },
+  {
+   "path": "wall.border_color",
+   "type": "RGBBox",
+   "reset": false,
+   "shape": [3],
+   "low": 0,
+   "high": 255,
+   "default": 0
   },
   {
    "path": "wall.color",

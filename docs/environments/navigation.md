@@ -73,11 +73,17 @@ SimplePointMaze draws a `Scene2D` that reproduces its Matplotlib figure in each 
 
 Every class has `agent.color`, `agent.radius`, `agent.speed` and `background.color` [variation leaves](../tutorials/variation.md). The other leaves set the layout: the wall and doors of TwoRoom, the zone biases of Piecewise and the walls of SimplePointMaze. `env.dynamics_variation_leaves` lists the leaves that change the dynamics.
 
+TwoRoom has every leaf of the source TwoRoom. `reset(seed, options={"variation": [...]})` samples the named leaves for each environment from the distributions of the source, in its order. `["all"]` samples every leaf, and a group name, such as `"door"`, samples the leaves of the group. The sampled `door.size` always lets the agent through one of the first `door.number` doors: one of these doors has a half-extent of at least 1.1 times `agent.radius`. When the options sample a leaf of this rule, or a leaf of the wall band that the start position must not be in, and keep a leaf that the rule reads at its value, the reset can break the rule. Then the reset raises `ValueError` where the source raises `AssertionError`, and the variation does not change. Sample the dependent leaves together, for example `["agent.radius", "door.size"]`. An int seed gives each environment the values that the source draws with that seed. `wall.border_color` and `task.min_steps` have no effect, also in the source.
+
 ## Classes
 
 ### TwoRoom
 
-A wall with doors splits the arena into two rooms, and the agent moves through a door to a target in the other room. The target is invisible in the frame. The state keeps its position, and a restored state keeps the task.
+A wall with doors splits the arena into two rooms, and the agent moves through a door to a target in the other room. The target is invisible in the frame by default. The state keeps its position, and a restored state keeps the task.
+
+Set the `rendering.render_target` leaf to 1 to draw the target, as the source draws it with `render_target=True`. The task stays the same. The renderer reads the target from the full state, so `render()` and `render(state)` draw it and compact rows from `sample_states` raise `ValueError`. Rows from `goal_render_state` draw the target under the agent. The `target.color` and `target.radius` leaves set its appearance.
+
+TwoRoom and TwoRoomTarget take one seed for each environment. `reset(seed=seeds, rows=rows)` starts each selected environment from its own seed in one call.
 
 **Success:** the episode terminates when the agent is less than 16 px from the target.
 

@@ -961,6 +961,11 @@ class Env:
         self._style = style
         self._configure_variation(exact)
 
+    def _put_back_variation(self, style: StyleTensor, is_default: bool) -> None:
+        """Install a variation kept before a reset that raised, with its default flag."""
+        self._install_variation(style)
+        self._variation_is_default = is_default
+
     def _configure_variation(self, exact: Mapping[str, Any] | None = None) -> None:
         """Push the installed variation into the simulator; ``exact`` holds float64 physics values."""
         self._configure_physics(exact)
@@ -1164,6 +1169,13 @@ class Env:
                 rows.append(np.asarray([rng.integers(0, int(node.n))]) + int(getattr(node, "start", 0)))
         return np.stack(rows)
 
+    def _sample_variation_leaves(self, paths, seed) -> dict[str, np.ndarray]:
+        """Sample the named variation leaves for a reset: ``{path: (num_envs, ...) array}``.
+
+        A family whose leaves depend on each other overrides this hook.
+        """
+        return {path: self._sample_variation_leaf(path, seed) for path in paths}
+
     def draw_reset_values(self, seed=None, options: Mapping | None = None) -> dict[str, np.ndarray]:
         """Resolve stable-worldmodel-style reset options into ``{path: (num_envs, ...)}`` arrays.
 
@@ -1186,7 +1198,7 @@ class Env:
         """
         sampled, values = self._reset_request(options)
         reset_paths = {leaf.path for leaf in self.reset_leaves}
-        variation = {path: self._sample_variation_leaf(path, seed) for path in sampled if path not in reset_paths}
+        variation = self._sample_variation_leaves([path for path in sampled if path not in reset_paths], seed)
         for path, value in values.items():
             if path not in reset_paths:
                 variation[path] = value
@@ -1661,10 +1673,10 @@ class Env:
                 current = self.get_variation()
                 variation = torch.where(pick.to(current.device)[:, None], current, variation.to(current.device))
         except BaseException:
-            self._install_variation(
-                StyleTensor.from_space(self.variation_space, self.B, device=self.device, values=kept_variation)
+            self._put_back_variation(
+                StyleTensor.from_space(self.variation_space, self.B, device=self.device, values=kept_variation),
+                kept_default,
             )
-            self._variation_is_default = kept_default
             self._set_state(before)
             raise
         if not torch.equal(self.get_variation(), variation):
