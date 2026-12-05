@@ -73,7 +73,7 @@ With `"numba"` on CUDA, the physics and the live state stay on the CPU, and each
 The port follows Munk2D, the Chipmunk2D fork that pymunk 7.2.0 builds. It uses the same integration, PD control, damping and sequential impulse solver, and these Munk2D details:
 
 - The walls are segments with a radius of 2, and their contacts are Munk2D's segment-polygon contacts. A block pushed hard into a wall can pass through it, as in the source.
-- The PD control of the agent is in float32 for float32 relative actions, as stable-worldmodel computes it. For absolute actions (`relative=False`) it is in float64, as the source subtracts the agent position as a float64 vector.
+- The PD control of the agent is in float32 for float32 relative actions, as the source computes it. For absolute actions (`relative=False`) it is in float64, as the source subtracts the agent position as a float64 vector.
 - The collision slop and bias come from the Munk2D defaults, which are `float` literals.
 - An arbiter keeps its contacts for 3 steps after its shapes separate, as Munk2D keeps them.
 - The solver visits the shape pairs in the order that Munk2D's bounding-box tree reports them. With 10 solver iterations this order changes the result, so the port replays the tree.
