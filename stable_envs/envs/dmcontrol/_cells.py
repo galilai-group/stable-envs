@@ -93,3 +93,20 @@ def trackcom_cell(
     )
     TRACKCOM_DOMAINS[cname] = (domain, task, camera)
     return cls
+
+
+def goal_cell(cname: str, domain: str, task: str, source: str, doc: str, visual_fidelity: dict, bases) -> type:
+    """Register a trackcom class for a goal that stable-worldmodel defines on a dm_control domain.
+
+    ``source`` is the goal's name in stable-worldmodel. The class keeps the model, reset and observation of its
+    domain's class; only the reward differs.
+    """
+    cls = trackcom_cell(cname, domain, task, 0, visual_fidelity, bases=bases, SIMULATOR=f"{domain}-{task}")
+    cls.reference_id = f"stable_worldmodel/{domain}-{source}"
+    cls.__doc__ = (
+        f"{doc}\n\nstable-worldmodel defines this goal ({source!r}) on dm_control's {domain} model; the reset, "
+        "observation and episode length are those of its domain task.\n\n"
+        "Uses MJWarp on CUDA or cpu3d on CPU; source OpenGL is an explicit backend. "
+        "Pixels approximate the source rasterizer. See visual_note for measurement scope."
+    )
+    return cls

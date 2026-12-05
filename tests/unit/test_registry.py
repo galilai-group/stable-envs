@@ -31,6 +31,7 @@ from tests.helpers.reference import (
     class_for_frozen_cell,
     swm_ids_for_class,
 )
+from tests.helpers.reference.dmc_tasks import VARIANTS as DMC_VARIANTS
 
 pytestmark = pytest.mark.unit
 
@@ -61,6 +62,9 @@ UNSHIPPED_MODULES = frozenset(
     }
 )
 UNSHIPPED_BASELINE_MODULES = frozenset(f"stable_envs.envs.{name}" for name in UNSHIPPED_MODULES)
+#: Classes registered after the baseline was recorded. ``DMCHumanoidStand`` is also a frozen spelling of
+#: ``DMCHumanoidWalk``, so the baseline row of that name stays the Walk row.
+ADDED_SINCE_BASELINE = frozenset({"PushTDiscrete"} | set(DMC_VARIANTS))
 
 
 def test_the_swm_crosswalk_is_the_frozen_mapping_row_for_row():
@@ -112,7 +116,7 @@ def test_every_canonical_class_name_resolves_to_the_same_class_as_at_the_baselin
         for r in base["registry_table"]
         if r["module"] not in UNSHIPPED_BASELINE_MODULES
     }
-    assert sorted(set(now) - {"PushTDiscrete"}) == sorted(then), "unexpected registered class change"
+    assert sorted(set(now) - ADDED_SINCE_BASELINE) == sorted(then), "unexpected registered class change"
     skip_keys = {
         "module",
         "name",

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from ._cells import trackcom_cell
+from ._cells import goal_cell, trackcom_cell
 from ._continuation import DMCContinuationSemantics
 
 VISUAL_FIDELITY: dict[str, dict] = {
@@ -26,4 +26,106 @@ DMCCheetahRun = trackcom_cell(
     0,
     VISUAL_FIDELITY["DMCCheetahRun"],
     bases=(DMCContinuationSemantics,),
+)
+
+_BASES = (DMCContinuationSemantics,)
+# A goal changes only the reward; the frame of a State is the one DMCCheetahRun draws.
+_RUN = VISUAL_FIDELITY["DMCCheetahRun"]
+
+DMCCheetahRunBackward = goal_cell(
+    "DMCCheetahRunBackward",
+    "cheetah",
+    "run_backward",
+    "run-backward",
+    "The cheetah runs backward. The reward increases with the backward speed, up to 10 m/s.",
+    _RUN,
+    _BASES,
+)
+DMCCheetahStandFront = goal_cell(
+    "DMCCheetahStandFront",
+    "cheetah",
+    "stand_front",
+    "stand-front",
+    "The cheetah stands on its front foot. The reward needs the mean height of the torso and the back foot "
+    "above 1.2 m and no horizontal speed.",
+    _RUN,
+    _BASES,
+)
+DMCCheetahStandBack = goal_cell(
+    "DMCCheetahStandBack",
+    "cheetah",
+    "stand_back",
+    "stand-back",
+    "The cheetah stands on its back foot. The reward needs the mean height of the torso and the front foot "
+    "above 1.2 m and no horizontal speed.",
+    _RUN,
+    _BASES,
+)
+DMCCheetahJump = goal_cell(
+    "DMCCheetahJump",
+    "cheetah",
+    "jump",
+    "jump",
+    "The cheetah jumps. The reward is the mean of the DMCCheetahStandFront and DMCCheetahStandBack rewards.",
+    _RUN,
+    _BASES,
+)
+DMCCheetahRunFront = goal_cell(
+    "DMCCheetahRunFront",
+    "cheetah",
+    "run_front",
+    "run-front",
+    "The cheetah runs forward on its front foot. The reward needs the torso and the back foot above 1.2 m and "
+    "increases with the forward speed, up to 5 m/s.",
+    _RUN,
+    _BASES,
+)
+DMCCheetahRunBack = goal_cell(
+    "DMCCheetahRunBack",
+    "cheetah",
+    "run_back",
+    "run-back",
+    "The cheetah runs forward on its back foot. The reward needs the torso and the front foot above 1.2 m and "
+    "increases with the forward speed, up to 5 m/s.",
+    _RUN,
+    _BASES,
+)
+DMCCheetahLieDown = goal_cell(
+    "DMCCheetahLieDown",
+    "cheetah",
+    "lie_down",
+    "lie-down",
+    "The cheetah lies down. The reward needs the torso and the feet below 0.25 m.",
+    _RUN,
+    _BASES,
+)
+DMCCheetahLegsUp = goal_cell(
+    "DMCCheetahLegsUp",
+    "cheetah",
+    "legs_up",
+    "legs-up",
+    "The cheetah lies on its back with its legs up. The reward needs the torso below 0.25 m and the back foot "
+    "above 1.2 m.",
+    _RUN,
+    _BASES,
+)
+DMCCheetahFlip = goal_cell(
+    "DMCCheetahFlip",
+    "cheetah",
+    "flip",
+    "flip",
+    "The cheetah turns forward flips. The reward increases with the forward angular momentum of the torso, up "
+    "to 8, and needs forward movement.",
+    _RUN,
+    _BASES,
+)
+DMCCheetahFlipBackward = goal_cell(
+    "DMCCheetahFlipBackward",
+    "cheetah",
+    "flip_backward",
+    "flip-backward",
+    "The cheetah turns backward flips. The reward increases with the backward angular momentum of the torso, up "
+    "to 8, and needs backward movement.",
+    _RUN,
+    _BASES,
 )

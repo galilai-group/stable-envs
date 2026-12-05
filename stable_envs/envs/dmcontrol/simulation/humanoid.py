@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+from functools import partial
+
 import numpy as np
 
 from . import physics as _physics
 from .batch import ZX, ZY, ZZ, scalar_tolerance, tolerance
+from .goals import task_arguments
 from .instances import DMCInstances
 from .registered import apply_appearance, apply_floor_friction, compile_physics, normalized, source_model
 from .state import core_fields
@@ -28,8 +31,11 @@ def _apply_registered_defaults(model):
     model.find("geom", "right_lower_arm").density = 1000.0
 
 
-def _make_env(seed):
-    """Construct Humanoid Walk with registered defaults and normalized actions."""
+def _make_env(seed, move_speed=1):
+    """Construct dm_control's Humanoid task at ``move_speed`` (Walk at 1) with registered defaults.
+
+    Actions are normalized to [-1, 1].
+    """
     from dm_control.rl import control
     from dm_control.suite import humanoid
 
@@ -37,7 +43,7 @@ def _make_env(seed):
     model = source_model(humanoid, xml, assets)
     _apply_registered_defaults(model)
     physics = compile_physics(humanoid.Physics, model, "humanoid.xml")
-    task = humanoid.Humanoid(move_speed=1, pure_state=False, random=seed)
+    task = humanoid.Humanoid(move_speed=move_speed, pure_state=False, random=seed)
     env = control.Environment(
         physics,
         task,
@@ -48,10 +54,11 @@ def _make_env(seed):
 
 
 class DMCHumanoidAdapter(DMCInstances):
-    """Humanoid Walk environments."""
+    """Humanoid Walk environments, or those of the Humanoid variant ``key``."""
 
-    def __init__(self, num_envs, device="cpu", seed=0):
-        super().__init__("humanoid", num_envs, device, seed, _make_env, core_fields(28, 27))
+    def __init__(self, num_envs, device="cpu", seed=0, key="humanoid"):
+        speed = task_arguments(key).get("move_speed", 1)
+        super().__init__(key, num_envs, device, seed, partial(_make_env, move_speed=speed), core_fields(28, 27))
 
     def _info(self, env, instance):
         physics = env.physics
@@ -65,10 +72,10 @@ class DMCHumanoidAdapter(DMCInstances):
 
 
 class HumanoidBatch:
-    """Humanoid Walk batch environments."""
+    """Humanoid batch environments of dm_control's Humanoid task at ``move_speed`` (Walk at 1)."""
 
-    def __init__(self, b, models):
-        m = models[0]
+    def __init__(self, b, models, move_speed=1):
+        m, self.move_speed = models[0], move_speed
         self.torso, self.head = m.body("torso").id, m.body("head").id
         self.limbs = [m.body(side + limb).id for side in ("left_", "right_") for limb in ("hand", "foot")]
         self.com_vel = int(m.sensor("torso_subtreelinvel").adr[0]) + np.arange(3)
@@ -85,7 +92,11 @@ class HumanoidBatch:
         standing = scalar_tolerance(self.xpos[:, self.head, 2], bounds=(1.4, inf), margin=1.4 / 4)
         upright = tolerance(self.xmat[:, self.torso, ZZ], (0.9, inf), sigmoid="linear", margin=1.9, value_at_margin=0)
         small_control = (4 + tolerance(self.ctrl, margin=1, value_at_margin=0, sigmoid="quadratic").mean(axis=1)) / 5
-        move = tolerance(self._speed(), bounds=(1, inf), margin=1, value_at_margin=0, sigmoid="linear")
+        if self.move_speed == 0:
+            dont_move = tolerance(self.sensordata[:, self.com_vel][:, :2], margin=2).mean(axis=1)
+            return small_control * (standing * upright) * dont_move
+        speed = self.move_speed
+        move = tolerance(self._speed(), bounds=(speed, inf), margin=speed, value_at_margin=0, sigmoid="linear")
         return small_control * (standing * upright) * ((5 * move + 1) / 6)
 
     def observation(self):

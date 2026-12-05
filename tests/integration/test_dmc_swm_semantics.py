@@ -55,7 +55,6 @@ def test_dmc_full_state_semantics(gate):
     module, cases, fields, nu, device = GATES[gate]
     if gate == "humanoid":
         assert "DMCHumanoidWalk" in se.list_envs()
-        assert "DMCHumanoidStand" not in se.list_envs()
     for domain, env_name in cases.items():
         with se.make(env_name, device="cpu", num_envs=1) as env:
             if gate == "humanoid":

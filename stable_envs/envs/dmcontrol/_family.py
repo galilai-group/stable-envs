@@ -59,10 +59,28 @@ from .acrobot import DMCAcrobotBalance  # noqa: F401
 from .ball_in_cup import DMCBallInCupCatch  # noqa: F401
 from .base import _DMCModel  # noqa: F401
 from .cartpole import DMCCartpoleBalance, DMCCartpoleSwingup  # noqa: F401
-from .cheetah import DMCCheetahRun  # noqa: F401
+from .cheetah import (  # noqa: F401
+    DMCCheetahFlip,
+    DMCCheetahFlipBackward,
+    DMCCheetahJump,
+    DMCCheetahLegsUp,
+    DMCCheetahLieDown,
+    DMCCheetahRun,
+    DMCCheetahRunBack,
+    DMCCheetahRunBackward,
+    DMCCheetahRunFront,
+    DMCCheetahStandBack,
+    DMCCheetahStandFront,
+)
 from .finger import DMCFingerSpin, DMCFingerTurnEasy, DMCFingerTurnHard  # noqa: F401
-from .hopper import DMCHopperHop  # noqa: F401
-from .humanoid import DMCHumanoidWalk  # noqa: F401
+from .hopper import (  # noqa: F401
+    DMCHopperFlip,
+    DMCHopperFlipBackward,
+    DMCHopperHop,
+    DMCHopperHopBackward,
+    DMCHopperStand,
+)
+from .humanoid import DMCHumanoidRun, DMCHumanoidStand, DMCHumanoidWalk  # noqa: F401
 from .manipulator import (  # noqa: F401
     RENDER_INVARIANT_DIMS,
     SHAPE_CHOICE_SPECS,
@@ -73,16 +91,26 @@ from .pendulum import DMCPendulumSwingup  # noqa: F401
 from .point_mass import DMCPointMassEasy  # noqa: F401
 from .quadruped import (  # noqa: F401
     QUADRUPED_NOTE,
+    DMCQuadrupedRun,
     DMCQuadrupedWalk,
     _transcribed_quadruped_env,
     _TranscribedQuadrupedModel,
 )
-from .reacher import DMCReacher  # noqa: F401
+from .reacher import DMCReacher, DMCReacherEasy  # noqa: F401
 from .reacher_qpos import DMCReacherQPosMatch  # noqa: F401
 from .suite import DMControlSuite  # noqa: F401
 from .swimmer import SPECULAR_NOTE, TRACKCOM_RENDER_FLAGS, DMCSwimmerSwimmer6  # noqa: F401
 from .trackcom import DMControlTrackCom, _tc_context, _TCtx  # noqa: F401
-from .walker import DMCWalkerWalk  # noqa: F401
+from .walker import (  # noqa: F401
+    DMCWalkerArabesque,
+    DMCWalkerFlip,
+    DMCWalkerLegsUp,
+    DMCWalkerLieDown,
+    DMCWalkerRun,
+    DMCWalkerStand,
+    DMCWalkerWalk,
+    DMCWalkerWalkBackward,
+)
 
 # Nonstandard declared output sizes, collected from the parity classes.
 DEFAULT_SIZES: dict[str, int] = {

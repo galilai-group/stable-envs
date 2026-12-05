@@ -14,13 +14,14 @@ from ...._core.seeding import row_seed
 from ...._core.state_layout import StateLayout
 from ...._core.tensordicts import build_tensordict, leaf_tree, to_device
 from ...._execution.protocol import SimulatorAdapter
+from .goals import aliased
 from .state import group_views, model_columns, new_groups, write_task_row
 
 XX, XZ, ZX, ZY, ZZ = 0, 2, 6, 7, 8  # MuJoCo's row-major xmat entries
 #: Domains whose dm_control reset is mostly long MuJoCo calls: CheetahRun settles for 200 steps in one call. Their
 #: MuJoCo Warp reset owners reset on threads. The resets of other domains are faster in one thread: Quadruped's
 #: height search makes many short MuJoCo calls, and threads that take the GIL back after each call wait for each other.
-THREADED_RESETS = frozenset({"cheetah"})
+THREADED_RESETS = frozenset(aliased({"cheetah": None}))
 
 _CPU = torch.device("cpu")
 
