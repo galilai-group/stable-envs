@@ -11,8 +11,8 @@ from ...._execution.process import ProcessAdapter
 from .local import ClassicControlAdapter, validate_classic_state
 
 
-def _instances(domain, count, seed):
-    adapter = ClassicControlAdapter(domain, count)
+def _instances(domain, count, seed, task=None, max_episode_steps=None):
+    adapter = ClassicControlAdapter(domain, count, task=task, max_episode_steps=max_episode_steps)
     try:
         adapter.reset(seed)
     except BaseException:
@@ -26,12 +26,15 @@ class AcrobotProcessAdapter(ProcessAdapter):
 
     name = "Acrobot"
 
-    def __init__(self, domain, num_envs, device="cpu", seed=0, *, processes=8, cpus=None):
+    def __init__(
+        self, domain, num_envs, device="cpu", seed=0, *, processes=8, cpus=None, task=None, max_episode_steps=None
+    ):
         if domain != "acrobot":
             raise ValueError("AcrobotProcessAdapter is bounded to Acrobot")
         seed = int(seed)
         np.random.SeedSequence(seed)  # rejects invalid seeds before workers spawn
-        super().__init__(partial(_instances, domain), num_envs, device, seed, processes=processes, cpus=cpus)
+        factory = partial(_instances, domain, task=task, max_episode_steps=max_episode_steps)
+        super().__init__(factory, num_envs, device, seed, processes=processes, cpus=cpus)
 
     def validate(self, state):
         validate_classic_state(self.domain, state, batch=self.num_envs)

@@ -30,6 +30,15 @@
  ],
  "variation": [
   {
+   "path": "arrow.color",
+   "type": "RGBBox",
+   "reset": false,
+   "shape": [3],
+   "low": 0,
+   "high": 255,
+   "default": 0
+  },
+  {
    "path": "axle.color",
    "type": "RGBBox",
    "reset": false,

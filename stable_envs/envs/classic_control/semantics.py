@@ -1,17 +1,21 @@
 from __future__ import annotations
 
+import zlib
+
 import numpy as np
 import torch
 from tensordict import TensorDict
 
 from ..._core.style import StyleTensor
 from ..._execution.protocol import StepPipeline, step_pipeline
-from ...spaces import Box, Dict
+from ...spaces import Box, Dict, RGBBox
 from ...specs import Spec
+from .simulation.batched import MAX_EPISODE_STEPS
 from .simulation.local import (
     _PHYSICS_SPACES,
     CLASSIC_FIELDS,
     STATES,
+    TASK_OPTIONS,
     physics_field,
     validate_classic_state,
 )
@@ -32,8 +36,8 @@ class ClassicControlSemantics:
     extra_reset_options = ("low", "high")
     row_seeds = True
 
-    def __init__(self, *args, simulation_backend: str | None = "auto", **kwargs):
-        """Select the step backend.
+    def __init__(self, *args, simulation_backend: str | None = "auto", max_episode_steps: int | None = None, **kwargs):
+        """Select the step backend and the time limit.
 
         ``"auto"`` selects Torch on CUDA, at every batch size: the State stays on the GPU. On the CPU, CartPole and
         MountainCar step with the compiled step. The other classes step one Gymnasium environment per batch row for
@@ -42,7 +46,15 @@ class ClassicControlSemantics:
         ``"gym"`` steps one Gymnasium environment per batch row. ``"numpy"`` or ``"torch"`` selects a batched
         backend on any device. NumPy steps equal Gymnasium steps, and Torch steps agree with them to rounding.
         Gymnasium resets every backend, so a seed gives the same initial states on each.
+
+        ``max_episode_steps`` is the time limit that ``gymnasium.make`` adds: an episode is truncated after this
+        many steps. None keeps the limit of the registered Gymnasium id, for example 500 for ``CartPole-v1``.
         """
+        if max_episode_steps is None:
+            max_episode_steps = MAX_EPISODE_STEPS[self.CLASSIC_DOMAIN]
+        if isinstance(max_episode_steps, bool) or int(max_episode_steps) != max_episode_steps or max_episode_steps < 1:
+            raise ValueError(f"max_episode_steps must be a positive integer, got {max_episode_steps!r}")
+        self.max_episode_steps = int(max_episode_steps)
         super().__init__(*args, **kwargs)
         self._group = (self.CLASSIC_DOMAIN, "float64")
         sim = [self._schema.slices[name].start for name in self.sim_state_names]
@@ -56,7 +68,14 @@ class ClassicControlSemantics:
         self.execution_mode = _EXECUTION_MODES[self.simulation_backend]
         sink = (self._sim, self._render_state, self.sim_state_names, self.render_from_sim)
         self._simulator = make_step_adapter(
-            self.CLASSIC_DOMAIN, self.simulation_backend, self.B, self.device, self._seed, sink
+            self.CLASSIC_DOMAIN,
+            self.simulation_backend,
+            self.B,
+            self.device,
+            self._seed,
+            sink,
+            self.gymnasium_options,
+            self.max_episode_steps,
         )
         self._configure_simulator()
         self.reset(seed=self._seed)
@@ -65,11 +84,24 @@ class ClassicControlSemantics:
     def _schema(self):
         return STATES[self.CLASSIC_DOMAIN]
 
+    @property
+    def gymnasium_options(self) -> dict:
+        """The options that the Gymnasium environment takes in its constructor, as this environment holds them."""
+        return {name: getattr(self, name) for name in TASK_OPTIONS[self.CLASSIC_DOMAIN]}
+
+    def _physics_options(self) -> dict[str, float]:
+        """The constructor options that set the default of a physics leaf, such as Pendulum's ``g``."""
+        options = self.gymnasium_options
+        return {name: float(options[name]) for name in _PHYSICS_SPACES[self.CLASSIC_DOMAIN] if name in options}
+
     def _with_physics_variation(self, base):
-        physics = {
-            name: Box(low=low, high=high, shape=(1,), dtype=np.float32, init_value=[default])
-            for name, (low, high, default) in _PHYSICS_SPACES[self.CLASSIC_DOMAIN].items()
-        }
+        given = self._physics_options()
+        physics = {}
+        for name, (low, high, default) in _PHYSICS_SPACES[self.CLASSIC_DOMAIN].items():
+            value = given.get(name, default)
+            physics[name] = Box(
+                low=min(low, value), high=max(high, value), shape=(1,), dtype=np.float32, init_value=[value]
+            )
         return Dict({**dict(base.items()), "physics": Dict(physics)})
 
     @property
@@ -77,20 +109,70 @@ class ClassicControlSemantics:
         return frozenset(f"physics.{name}" for name in _PHYSICS_SPACES[self.CLASSIC_DOMAIN])
 
     @property
+    def appearance_variation_leaves(self) -> frozenset[str]:
+        """The colour leaves: every ``RGBBox`` of the variation space."""
+        return frozenset(
+            path
+            for path, _, _ in self.variation_space.flat_layout()
+            if isinstance(self.variation_space._walk(path), RGBBox)
+        )
+
+    @property
     def reset_value_paths(self):
-        return self.dynamics_variation_leaves
+        return self.dynamics_variation_leaves | self.appearance_variation_leaves
 
     @property
     def reset_sample_paths(self):
-        return self.dynamics_variation_leaves
+        return self.dynamics_variation_leaves | self.appearance_variation_leaves
+
+    def _reset_request(self, options):
+        """Resolve variation names: ``"all"`` names every leaf that reset samples.
+
+        A group name, such as ``"cart"`` or ``"physics"``, names the leaves of that group that reset samples.
+        """
+        names = (options or {}).get("variation")
+        if isinstance(names, (list, tuple)):
+            sampleable = self.reset_sample_paths
+            order = [path for path, _, _ in self.variation_space.flat_layout() if path in sampleable]
+            groups = {path.split(".")[0] for path in order}
+            chosen = set(names)
+            if "all" in chosen:
+                leaves = tuple(order)
+            else:
+                leaves = tuple(path for path in order if path in chosen or path.split(".")[0] in chosen)
+            leaves += tuple(sorted(chosen - set(order) - groups - {"all"}, key=str))
+            options = {**options, "variation": leaves}
+        return super()._reset_request(options)
+
+    def _sample_variation_leaf(self, path: str, seed) -> np.ndarray:
+        """Sample ``path`` for each row from a stream of the row's seed and the path.
+
+        Each leaf has its own stream, so leaves that one reset samples are independent.
+        """
+        if seed is None:
+            return super()._sample_variation_leaf(path, seed)
+        node = self.variation_space._walk(path)
+        tag = zlib.crc32(path.encode())
+        rows = []
+        for instance in range(self.B):
+            rng = np.random.default_rng((*self._variation_entropy(seed, instance), tag))
+            if hasattr(node, "low"):
+                rows.append(node.batch_sample(1, rng).reshape(-1))
+            else:
+                rows.append(np.asarray([rng.integers(0, int(node.n))]) + int(getattr(node, "start", 0)))
+        return np.stack(rows)
 
     def _configure_simulator(self):
         layout = {name: (off, width) for name, off, width in self.variation_space.flat_layout()}
         style = self.get_variation()
-        values = {
-            name: style[:, layout[f"physics.{name}"][0]].detach().cpu().numpy()
-            for name in _PHYSICS_SPACES[self.CLASSIC_DOMAIN]
-        }
+        given = self._physics_options()
+        values = {}
+        for name in _PHYSICS_SPACES[self.CLASSIC_DOMAIN]:
+            column = style[:, layout[f"physics.{name}"][0]].detach().cpu().numpy()
+            if name in given:
+                # A constructor option keeps its float64 value wherever the float32 leaf still holds it.
+                column = np.where(column == np.float32(given[name]), given[name], column.astype(np.float64))
+            values[name] = column
         self._simulator.configure(values)
 
     def _adopt_physics_state(self, state):

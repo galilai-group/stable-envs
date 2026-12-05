@@ -29,7 +29,8 @@ if HAVE_NUMBA:
 
     @njit(cache=True, nogil=True)
     def _cartpole(x, x_dot, theta, theta_dot, beyond, has_beyond, elapsed, cos, sin, gravity, masscart, masspole,
-                  length, force_mag, tau, action, live, max_steps, reward, terminated, truncated, observation):  # fmt: skip
+                  length, force_mag, tau, action, live, max_steps, sutton_barto, reward, terminated, truncated,
+                  observation):  # fmt: skip
         for i in range(x.shape[0]):
             if not live[i]:
                 reward[i] = 0.0
@@ -59,7 +60,10 @@ if HAVE_NUMBA:
             elif done:
                 beyond[i] = 0
             has_beyond[i] = has_beyond[i] or done
-            reward[i] = 0.0 if again else 1.0
+            if sutton_barto:
+                reward[i] = -1.0 if done else 0.0
+            else:
+                reward[i] = 0.0 if again else 1.0
             terminated[i] = done
             elapsed[i] += 1
             truncated[i] = elapsed[i] >= max_steps
@@ -72,8 +76,8 @@ if HAVE_NUMBA:
 if HAVE_NUMBA:
 
     @njit(cache=True, nogil=True)
-    def _mountain_car(position, velocity, elapsed, cosine, gravity, force, max_speed, action, live, max_steps, reward,
-                      terminated, truncated, observation):  # fmt: skip
+    def _mountain_car(position, velocity, elapsed, cosine, gravity, force, max_speed, action, live, max_steps,
+                      goal_velocity, reward, terminated, truncated, observation):  # fmt: skip
         for i in range(position.shape[0]):
             if not live[i]:
                 reward[i] = 0.0
@@ -89,14 +93,14 @@ if HAVE_NUMBA:
                 v = 0.0
             position[i], velocity[i] = p, v
             reward[i] = -1.0
-            terminated[i] = p >= 0.5 and v >= 0
+            terminated[i] = p >= 0.5 and v >= goal_velocity
             elapsed[i] += 1
             truncated[i] = elapsed[i] >= max_steps
             observation[i, 0] = np.float32(p)
             observation[i, 1] = np.float32(v)
 
 
-def mountain_car_step(views, params, actions, live, max_steps):
+def mountain_car_step(views, params, actions, live, max_steps, task):
     """Step every MountainCar environment in place; return ``(reward, terminated, truncated, observation)``."""
     n = actions.shape[0]
     position = views["position"][:, 0]
@@ -107,12 +111,13 @@ def mountain_car_step(views, params, actions, live, max_steps):
     observation = np.empty((n, 2), np.float32)
     _mountain_car(
         position, views["velocity"][:, 0], views[ELAPSED][:, 0], cosine, params["gravity"],
-        params["force"], params["max_speed"], actions, live, max_steps, reward, terminated, truncated, observation,
+        params["force"], params["max_speed"], actions, live, max_steps, float(task["goal_velocity"]), reward, terminated,
+        truncated, observation,
     )  # fmt: skip
     return reward, terminated, truncated, observation
 
 
-def cartpole_step(views, params, actions, live, max_steps):
+def cartpole_step(views, params, actions, live, max_steps, task):
     """Step every CartPole environment in place; return ``(reward, terminated, truncated, observation)``."""
     n = actions.shape[0]
     theta = views["theta"][:, 0]
@@ -126,7 +131,7 @@ def cartpole_step(views, params, actions, live, max_steps):
         views[BEYOND][:, 0], views[HAS_BEYOND][:, 0],
         views[ELAPSED][:, 0], cos, sin, params["gravity"], params["masscart"],
         params["masspole"], params["length"], params["force_mag"], params["tau"], actions, live, max_steps,
-        reward, terminated, truncated, observation,
+        bool(task["sutton_barto_reward"]), reward, terminated, truncated, observation,
     )  # fmt: skip
     return reward, terminated, truncated, observation
 
