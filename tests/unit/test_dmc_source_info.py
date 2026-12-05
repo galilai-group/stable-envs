@@ -80,10 +80,11 @@ def test_source_info_matches_the_step_outputs(name):
             _exact(info["score"], out["score"], f"t={t} score")
             if "success" in out.keys():
                 _exact(info["success"], out["success"], f"t={t} success")
-                for key in out["info"].keys():
-                    _exact(info[key], out["info"][key], f"t={t} info {key}")
             else:
                 assert "success" not in info.keys()
+            if "info" in out.keys():
+                for key in out["info"].keys():
+                    _exact(info[key], out["info"][key], f"t={t} info {key}")
         print(
             f"{name}: largest acceleration-sensor difference from the step observation over {STEPS} steps {worst:.3g}"
         )
@@ -113,6 +114,35 @@ def test_source_info_matches_dm_control(name):
                         finger = wrapper.physics.named.data.geom_xpos["finger", :2]
                         _exact(info["finger_position"][i], finger, f"t={t} env {i} finger_position")
                     _exact(info["score"][i], ref.cumulative[i] / 1000.0, f"t={t} env {i} score")
+        finally:
+            ref.close()
+
+
+#: The Reacher classes and dm_control's task with the same model; QPosMatch without a target never terminates.
+REACHER = {
+    "DMCReacher": ("reacher", "hard"),
+    "DMCReacherEasy": ("reacher", "easy"),
+    "DMCReacherQPosMatch": ("reacher", "hard"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(REACHER))
+def test_step_finger_position_matches_dm_control(name):
+    """Over 200 steps, the step's ``info["finger_position"]`` equals dm_control's finger geom and ``source_info``."""
+    with _make(name) as env:
+        ref = SuiteReference(*REACHER[name], env.num_envs)
+        try:
+            env.reset(seed=11)
+            ref.reset(11)
+            for t, action in enumerate(_actions(env, STEPS, seed=6)):
+                out = env.step(torch.as_tensor(action), frames=None)
+                ref.step(action)
+                got = out["info"]["finger_position"]
+                assert got.dtype == torch.float64 and got.shape == (env.num_envs, 2)
+                _exact(got, env.source_info(out["state"])["finger_position"], f"t={t} source_info")
+                for i, wrapper in enumerate(ref.envs):
+                    finger = wrapper.physics.named.data.geom_xpos["finger", :2]
+                    _exact(got[i], finger, f"t={t} env {i} dm_control")
         finally:
             ref.close()
 

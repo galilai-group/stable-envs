@@ -113,7 +113,7 @@ class DMCInstances(SimulatorAdapter):
         return actions, active
 
     def _info(self, env, instance):
-        """Return ``(success, info)`` for task outputs beyond reward, or None."""
+        """Return ``(success, info)`` for task outputs beyond reward, or None; ``success`` is None without one."""
         return None
 
     def step(self, actions, *, active=None, capture_state=True):
@@ -145,11 +145,10 @@ class DMCInstances(SimulatorAdapter):
             "observation": torch.as_tensor(np.stack(observations), device=self.device),
         }
         score = torch.tensor(self._cumulative / 1000.0, dtype=torch.float64, device=self.device)
-        if infos[0] is None:
-            out["score"] = score
-        else:
+        if infos[0] is not None and infos[0][0] is not None:
             out["success"] = torch.tensor([s for s, _ in infos], dtype=torch.float64, device=self.device)
-            out["score"] = score
+        out["score"] = score
+        if infos[0] is not None:
             out["info"] = TensorDict(
                 {
                     key: torch.as_tensor(np.stack([np.asarray(info[key]) for _, info in infos]), device=self.device)

@@ -359,7 +359,8 @@ class DelegatedSemantics:
         dm_control's reset forwards them. The acceleration sensors (``touch``, ``imu`` and ``force_torque``) are
         those of that forward pass: after a step, dm_control gives the values of the start of the last physics
         substep, which the ``observation`` output of ``step`` has. The Reacher classes also give
-        ``finger_position``, the x and y of the finger geom, from which dm_control computes ``to_target``.
+        ``finger_position``, the x and y of the finger geom, from which dm_control computes ``to_target``; the step
+        gives it in ``info``.
         """
         self._check_open("source_info")
         self._validate_state(state)

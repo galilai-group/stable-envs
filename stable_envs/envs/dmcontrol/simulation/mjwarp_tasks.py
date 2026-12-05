@@ -233,6 +233,10 @@ class Reacher(BatchTask):
         radii = _take(size, (self.target, self.finger))[:, :, 0].sum(dim=1)
         return _tolerance(_norm(self._to_target(s)), (0, radii))
 
+    def info(self, s):
+        finger = s.data("geom_xpos")[:, self.finger, :2]
+        return None, {"finger_position": finger.to(dtype=torch.float64, copy=True)}
+
 
 class BallInCup(BatchTask):
     def __init__(self, env):

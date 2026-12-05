@@ -378,7 +378,8 @@ class DMCBatchAdapter(SimulatorAdapter):
             ("score",): self._cumulative / 1000.0,
         }
         if (info := self.task.info()) is not None:
-            out["success",] = np.array(info[0] if done is None else done, np.float64)
+            if info[0] is not None or done is not None:
+                out["success",] = np.array(info[0] if done is None else done, np.float64)
             out.update({("info", k): np.array(v) for k, v in info[1].items()})
         return out
 
