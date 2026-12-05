@@ -20,10 +20,16 @@ from ...._execution.protocol import SimulatorAdapter
 PHYSICS, TASK, HOST = "fetch_state/physics/float64", "fetch_state/task/float64", "fetch_state/host/int64"
 
 
+#: State fields that hold the values each reset drew: the object start pose and the camera offset.
+OBJECT_START_FIELDS = ("task/initial_object_position", "task/initial_object_angle")
+CAMERA_FIELD = "task/camera_angle_delta"
+
+
 @cache
-def fetch_schema(nq: int, nv: int) -> StateSchema:
-    """The State layout of a Fetch model with ``nq`` positions and ``nv`` velocities."""
+def fetch_schema(nq: int, nv: int, has_object: bool) -> StateSchema:
+    """The State layout of a Fetch model with ``nq`` positions and ``nv`` velocities, with or without an object."""
     f64, i64 = torch.float64, torch.int64
+    start = [Field(OBJECT_START_FIELDS[0], (3,), f64, TASK), Field(OBJECT_START_FIELDS[1], (1,), f64, TASK)]
     return StateSchema(
         "Fetch",
         [
@@ -35,6 +41,8 @@ def fetch_schema(nq: int, nv: int) -> StateSchema:
             Field("controller/quaternion", (4,), f64, PHYSICS),
             Field("task/initial_gripper_xpos", (3,), f64, TASK),
             Field("goal", (3,), f64, TASK),
+            *(start if has_object else ()),
+            Field(CAMERA_FIELD, (2,), f64, TASK),
             Field("lifecycle/elapsed_steps", (1,), i64, HOST),
             Field("rng/state_words", (4,), i64, HOST),
             Field("rng/increment_words", (4,), i64, HOST),
@@ -83,6 +91,24 @@ def _integer(words):
     return sum(int(word) << (32 * i) for i, word in enumerate(words))
 
 
+def episode_draws(values):
+    """The object angle and the camera offset of one environment's reset options; zero for a leaf they don't name."""
+    angle = float(np.asarray(values["block.angle"]).reshape(-1)[0]) if "block.angle" in values else 0.0
+    camera = values.get("camera.angle_delta")
+    return angle, np.zeros(2) if camera is None else np.asarray(camera, np.float64).reshape(2)
+
+
+def task_outputs(observations, rewards, terminated, truncated, success):
+    """The step outputs of gymnasium-robotics' step results, one environment per row."""
+    return {
+        "reward": rewards,
+        "terminated": terminated,
+        "truncated": truncated,
+        "success": success,
+        **{key: np.stack([o[key] for o in observations]) for key in ("observation", "achieved_goal", "desired_goal")},
+    }
+
+
 def host_actions(actions, num_envs):
     """Return ``actions`` as a host array, rejecting any shape other than ``(num_envs, 4)``."""
     if torch.is_tensor(actions):
@@ -112,7 +138,7 @@ def episode_limits(limits, num_envs):
 
 
 class FetchAdapter(SimulatorAdapter):
-    """CPU Fetch simulators with a 50-step time limit and optional environment threads.
+    """CPU Fetch simulators with a time limit (50 steps by default) and optional environment threads.
 
     ``device`` selects returned tensor placement. State preserves controller caches
     and warmstart in addition to poses, goals, lifecycle and RNG.
@@ -140,8 +166,11 @@ class FetchAdapter(SimulatorAdapter):
         self._mujoco = mujoco
         self.envs = [gym.wrappers.TimeLimit(cls(reward_type=reward_type), 50) for _ in range(self.num_envs)]
         model = self.envs[0].unwrapped.model
-        self.schema = fetch_schema(model.nq, model.nv)
-        self.has_object = self.envs[0].unwrapped.has_object
+        self.has_object = bool(self.envs[0].unwrapped.has_object)
+        self.schema = fetch_schema(model.nq, model.nv, self.has_object)
+        self._object_start = np.zeros((self.num_envs, 3))
+        self._object_angle = np.zeros((self.num_envs, 1))
+        self._camera = np.zeros((self.num_envs, 2))
         self._gripper = [
             mujoco.mj_name2id(e.unwrapped.model, mujoco.mjtObj.mjOBJ_BODY, "robot0:gripper_link") for e in self.envs
         ]
@@ -251,10 +280,13 @@ class FetchAdapter(SimulatorAdapter):
             if "block.start_position" in values:
                 u.data.qpos[15:17] = values["block.start_position"]
                 changed = True
+            angle, self._camera[instance] = episode_draws(values)
             if "block.angle" in values:
-                angle = float(np.asarray(values["block.angle"]).reshape(-1)[0])
                 u.data.qpos[18:22] = [np.cos(angle / 2), 0, 0, np.sin(angle / 2)]
                 changed = True
+            if self.has_object:
+                self._object_start[instance] = u.data.qpos[15:18]
+                self._object_angle[instance] = angle
             if "goal.start_position" in values:
                 u.goal = np.asarray(values["goal.start_position"], np.float64).copy()
                 changed = True
@@ -299,6 +331,9 @@ class FetchAdapter(SimulatorAdapter):
                 "controller/position": u.data.xpos[i].copy(),
                 "controller/quaternion": u.data.xquat[i].copy(),
                 "goal": u.goal.copy(),
+                "task/initial_object_position": self._object_start[instance],
+                "task/initial_object_angle": self._object_angle[instance],
+                "task/camera_angle_delta": self._camera[instance],
                 "lifecycle/elapsed_steps": [e._elapsed_steps],
                 "rng/state_words": _words(r["state"]["state"]),
                 "rng/increment_words": _words(r["state"]["inc"]),
@@ -337,6 +372,10 @@ class FetchAdapter(SimulatorAdapter):
             u.goal = v["goal"][instance].copy()
             u.data.time = float(v["time"][instance, 0])
             u.initial_gripper_xpos[:] = v["task/initial_gripper_xpos"][instance]
+            if self.has_object:
+                self._object_start[instance] = v["task/initial_object_position"][instance]
+                self._object_angle[instance] = v["task/initial_object_angle"][instance]
+            self._camera[instance] = v["task/camera_angle_delta"][instance]
             # Controller overwrites mocap and ctrl before every public step.
             # Applied-force arrays remain zero under this registration's API.
             u.data.qfrc_applied[:] = 0
@@ -394,13 +433,15 @@ class FetchAdapter(SimulatorAdapter):
         for instance, output in updates:
             outputs[instance] = output
         self._last_outputs = outputs
+        columns = task_outputs(
+            [x[0] for x in outputs],
+            np.array([x[1] for x in outputs]),
+            np.array([x[2] for x in outputs]),
+            np.array([x[3] for x in outputs]),
+            np.array([x[4]["is_success"] for x in outputs]),
+        )
         return TensorDict(
-            {
-                "reward": torch.as_tensor(np.array([x[1] for x in outputs]), device=self.device),
-                "terminated": torch.as_tensor(np.array([x[2] for x in outputs]), device=self.device),
-                "truncated": torch.as_tensor(np.array([x[3] for x in outputs]), device=self.device),
-                "success": torch.as_tensor(np.array([x[4]["is_success"] for x in outputs]), device=self.device),
-            },
+            {key: torch.as_tensor(value, device=self.device) for key, value in columns.items()},
             [self.num_envs],
             device=self.device,
         )

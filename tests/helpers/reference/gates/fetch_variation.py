@@ -84,6 +84,32 @@ def _check_appearance(env, refs) -> None:
             np.testing.assert_allclose(got, np.asarray(value, np.float64).reshape(-1), rtol=0, atol=1e-6, err_msg=path)
 
 
+def _check_draws(state, refs, instance_options) -> None:
+    """The State keeps the object start pose and the camera offset that each source reset drew."""
+    for instance, (ref, options) in enumerate(zip(refs, instance_options)):
+        named = set(options.get("variation", ())) | set(options.get("variation_values", {}))
+        space = _wrapper(ref).variation_space
+        camera = se.get_field(state, "task/camera_angle_delta")[instance].numpy()
+        want = space["camera"]["angle_delta"].value.reshape(-1) if "camera.angle_delta" in named else np.zeros(2)
+        assert np.array_equal(camera, np.asarray(want, np.float64)), (instance, camera, want)
+        if not ref.unwrapped.has_object:
+            continue
+        position = se.get_field(state, "task/initial_object_position")[instance].numpy()
+        assert np.array_equal(position, ref.unwrapped.data.qpos[15:18]), (instance, position)
+        angle = se.get_field(state, "task/initial_object_angle")[instance].item()
+        want = float(np.asarray(space["block"]["angle"].value).reshape(-1)[0]) if "block.angle" in named else 0.0
+        assert angle == want, (instance, angle, want)
+
+
+def _draws(state) -> dict:
+    names = ["task/camera_angle_delta", "task/initial_object_position", "task/initial_object_angle"]
+    return {name: se.get_field(state, name).cpu().numpy() for name in names[: 3 if state_has_object(state) else 1]}
+
+
+def state_has_object(state) -> bool:
+    return se.get_field(state, "qpos").shape[-1] > 15
+
+
 def _mse(ours, theirs) -> list[float]:
     d = (np.asarray(ours, np.float64) - np.asarray(theirs, np.float64)) / 255.0
     return (d**2).mean(axis=(1, 2, 3)).tolist()
@@ -96,6 +122,8 @@ def _case(scene, env, seed, our_options, instance_options, steps, frames, size) 
             ref.reset(seed=seed + instance, options=options)
         state = env.reset(seed=seed, options=our_options)
         full_compare(state.cpu(), refs)
+        _check_draws(state.cpu(), refs, instance_options)
+        drawn = _draws(state)
         _check_appearance(env, refs)
         out = {"state_exact": True, "appearance_exact": True}
         if frames:
@@ -109,6 +137,7 @@ def _case(scene, env, seed, our_options, instance_options, steps, frames, size) 
             for ref, a in zip(refs, action):
                 ref.step(a)
             full_compare(state.cpu(), refs)
+            assert all(np.array_equal(value, _draws(state)[name]) for name, value in drawn.items())
         out["rollout_steps"] = steps
         return out
     finally:

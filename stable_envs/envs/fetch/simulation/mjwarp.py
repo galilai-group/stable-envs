@@ -10,6 +10,7 @@ from tensordict import TensorDict
 
 from .adapter import nest
 from .batch import FetchInstances
+from .observations import OBSERVATION_FIELDS, ObservationLayout
 
 #: Contacts per world: a grasp of the block on the table makes fewer than twenty.
 CONTACTS_PER_WORLD = 32
@@ -59,6 +60,58 @@ def physics_model(task):
     return model
 
 
+def _mat2euler(m):
+    """``rotations.mat2euler`` of ``(N, 3, 3)`` matrices in Torch."""
+    cy = torch.sqrt(m[:, 2, 2] * m[:, 2, 2] + m[:, 1, 2] * m[:, 1, 2])
+    condition = cy > float(np.finfo(np.float64).eps * 4.0)
+    z = torch.where(condition, -torch.atan2(m[:, 0, 1], m[:, 0, 0]), -torch.atan2(-m[:, 1, 0], m[:, 1, 1]))
+    y = -torch.atan2(-m[:, 0, 2], cy)
+    x = torch.where(condition, -torch.atan2(m[:, 1, 2], m[:, 2, 2]), torch.zeros_like(cy))
+    return torch.stack([x, y, z], 1)
+
+
+class WarpObservation:
+    """gymnasium-robotics' ``_get_obs`` on device tensors.
+
+    Each site Jacobian of ``mj_jacSite`` is a sum over the dofs that move the site.
+    """
+
+    def __init__(self, layout: ObservationLayout, device):
+        self.layout = layout
+        sites = [layout.grip_site] + ([layout.object_site] if layout.has_object else [])
+        chains = [layout.chain(site) for site in sites]
+        self.sites = sites
+        self.masks = [torch.as_tensor(mask, device=device, dtype=torch.float32) for mask, _ in chains]
+        self.roots = [root for _, root in chains]
+        self.finger_qpos = torch.as_tensor(layout.finger_qpos, device=device, dtype=torch.long)
+        self.finger_qvel = torch.as_tensor(layout.finger_qvel, device=device, dtype=torch.long)
+
+    def _velocity(self, k, site_xpos, cdof, subtree_com, qvel):
+        weights = (qvel * self.masks[k])[..., None]
+        angular = (weights * cdof[..., :3]).sum(1)
+        linear = (weights * cdof[..., 3:]).sum(1)
+        offset = site_xpos[:, self.sites[k]] - subtree_com[:, self.roots[k]]
+        return linear + torch.linalg.cross(angular, offset, dim=-1), angular
+
+    def __call__(self, site_xpos, site_xmat, cdof, subtree_com, qpos, qvel):
+        """``(N, width)`` observations and ``(N, 3)`` achieved goals in float64, computed in float32."""
+        dt = self.layout.dt
+        grip_pos = site_xpos[:, self.sites[0]]
+        grip_velp = self._velocity(0, site_xpos, cdof, subtree_com, qvel)[0] * dt
+        gripper_state = qpos[:, self.finger_qpos]
+        gripper_vel = qvel[:, self.finger_qvel] * dt
+        if not self.layout.has_object:
+            parts, achieved = [grip_pos, gripper_state, grip_velp, gripper_vel], grip_pos
+        else:
+            object_pos = site_xpos[:, self.sites[1]]
+            velp, velr = self._velocity(1, site_xpos, cdof, subtree_com, qvel)
+            rot = _mat2euler(site_xmat[:, self.sites[1]].reshape(-1, 3, 3))
+            parts = [grip_pos, object_pos, object_pos - grip_pos, gripper_state, rot, velp * dt - grip_velp, velr * dt]
+            parts += [grip_velp, gripper_vel]
+            achieved = object_pos
+        return torch.cat(parts, 1).to(torch.float64), achieved.to(torch.float64)
+
+
 class FetchWarpAdapter(FetchInstances):
     """Fetch environments on CUDA: the shared ``WarpBatch`` steps float32 MuJoCo Warp physics; the Fetch step runs in Torch.
 
@@ -79,7 +132,7 @@ class FetchWarpAdapter(FetchInstances):
             B,
             device,
             frame_skip=t.n_substeps,
-            outputs=("xpos", "xquat", "site_xpos"),
+            outputs=("xpos", "xquat", *OBSERVATION_FIELDS),
             batched_fields=("body_mass",) if t.has_object else (),
             naconmax=CONTACTS_PER_WORLD * B,
             njmax=CONSTRAINTS_PER_WORLD,
@@ -102,6 +155,7 @@ class FetchWarpAdapter(FetchInstances):
         self._elapsed = torch.zeros(B, dtype=torch.int64, device=dev)
         self._reward_dtype = torch.float32 if t.reward_type == "sparse" else torch.float64
         self._threshold = float(t.distance_threshold)
+        self._observation = WarpObservation(ObservationLayout(t.model, t.has_object, t.n_substeps), dev)
         self._words_tensor = None
         self.reset(seed=seed)
 
@@ -114,6 +168,7 @@ class FetchWarpAdapter(FetchInstances):
         self._goal64 = torch.as_tensor(self._goal, device=dev)
         self._anchor64 = torch.as_tensor(self._anchor, device=dev)
         self._goal_dev = self._goal64.to(torch.float32)
+        self._draws_dev = {name: torch.as_tensor(value, device=dev) for name, value in self._draws().items()}
         self._limits_dev = torch.as_tensor(self._limits, device=dev)
 
     def _set_episode_limits(self, limits):
@@ -147,7 +202,15 @@ class FetchWarpAdapter(FetchInstances):
             "truncated": torch.zeros(B, dtype=torch.bool, device=dev),
             "success": torch.zeros(B, dtype=torch.float32, device=dev),
         }
+        self._outputs.update(self._observe())
         return self.get_state()
+
+    def _observe(self) -> dict[str, torch.Tensor]:
+        data = self.batch.data
+        observation, achieved = self._observation(
+            *(data(name) for name in OBSERVATION_FIELDS), self._qpos, data("qvel")
+        )
+        return {"observation": observation, "achieved_goal": achieved, "desired_goal": self._goal64.clone()}
 
     def _words_dev(self):
         if self._words_tensor is None:
@@ -169,6 +232,7 @@ class FetchWarpAdapter(FetchInstances):
                 "controller/position": f64(self._grip_pos),
                 "controller/quaternion": f64(self._grip_quat),
                 "goal": self._goal64,
+                **self._draws_dev,
                 "lifecycle/elapsed_steps": self._elapsed[:, None],
                 "rng/state_words": words[:, 0:4],
                 "rng/increment_words": words[:, 4:8],
@@ -191,6 +255,7 @@ class FetchWarpAdapter(FetchInstances):
         host = self.schema.views(state.cpu(), numpy=True)
         self._goal[:] = host["goal"]
         self._anchor[:] = host["task/initial_gripper_xpos"]
+        self._restore_draws(host)
         self._restore_rngs(host)
         self._words_tensor = None
         self._upload_instances()
@@ -228,10 +293,12 @@ class FetchWarpAdapter(FetchInstances):
         success = (d < self._threshold).to(torch.float32)
         reward = -(d > self._threshold).to(torch.float32) if t.reward_type == "sparse" else -d.to(torch.float64)
         out = self._outputs
+        observed = self._observe()
         if active is None:
             self._read_controller()
             self._elapsed += 1
             out["success"], out["reward"] = success, reward
+            out.update(observed)
         else:
             column = active[:, None]
             self._grip_pos.copy_(torch.where(column, self._xpos[:, self._body], self._grip_pos))
@@ -239,6 +306,8 @@ class FetchWarpAdapter(FetchInstances):
             self._elapsed += active.to(torch.int64)
             out["success"] = torch.where(active, success, out["success"])
             out["reward"] = torch.where(active, reward, out["reward"])
+            for key, value in observed.items():
+                out[key] = torch.where(column, value, out[key])
         truncated = self._elapsed >= self._limits_dev
         out["truncated"] = truncated if active is None else torch.where(active, truncated, out["truncated"])
         return TensorDict({key: value.clone() for key, value in out.items()}, [self.num_envs], device=dev)

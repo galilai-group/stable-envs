@@ -172,8 +172,11 @@ class FetchBridge:
             raise
 
     def reset(self, seed):
+        from tests.helpers.reference.fetch_semantics import record_reset
+
         for instance, source in enumerate(self.envs):
             source.reset(seed=seed + instance, options={"variation": []})
+            record_reset(source)
 
     def compare(self, candidate):
         from tests.helpers.reference.fetch_semantics import snapshot, source_state

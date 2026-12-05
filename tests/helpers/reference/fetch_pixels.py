@@ -7,7 +7,7 @@ import torch
 from numpy.typing import NDArray
 
 from tests.helpers.reference.bridges import load_source, task_columns
-from tests.helpers.reference.fetch_semantics import differences, snapshot, source_state
+from tests.helpers.reference.fetch_semantics import differences, record_reset, snapshot, source_state
 from tests.helpers.reference.isolated import isolated_call
 from tests.helpers.reference.pixels import PixelTrace
 from tests.helpers.reference.profiles import Registration
@@ -78,6 +78,7 @@ def _fetch_trace(
                 source = stack.enter_context(closing(gym.make(case.registration, **options)))
                 worlds.append(source)
                 source.reset(seed=seed + instance, options={"variation": []})
+                record_reset(source)
         limit = physics[0].spec.max_episode_steps
         assert limit == 50
         prefixes = {"reached": (0, 7), "horizon": (limit - 1, limit - 3)}[scenario]
@@ -155,6 +156,7 @@ def _pickandplace_trace(
         for instance, source in enumerate(physics):
             assert source.spec.max_episode_steps == 50
             source.reset(seed=seed + instance, options={"variation": []})
+            record_reset(source)
             for _ in range(prefixes[instance]):
                 action = np.zeros(4, dtype=dtype)
                 output = source.step(action.copy())
@@ -176,6 +178,7 @@ def _pickandplace_trace(
                 before = snapshot(source)
                 with closing(gym.make(case.registration, **NATIVE)) as branch:
                     branch.reset(seed=seed + instance, options={"variation": []})
+                    record_reset(branch)
                     branch_output = None
                     for action in histories[instance]:
                         branch_output = branch.step(action.copy())
@@ -231,6 +234,7 @@ def _pickandplace_mutation(case: Registration, seed: int, dtype: str, device: st
     ):
         for source in (plain, visual):
             source.reset(seed=seed, options={"variation": []})
+            record_reset(source)
         actions = np.random.default_rng(seed + 1000).uniform(-1, 1, (9, 4)).astype(dtype)
         for step, action in enumerate(actions[:-1]):
             assert not differences(plain.step(action.copy()), visual.step(action.copy()))

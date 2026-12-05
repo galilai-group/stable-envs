@@ -115,6 +115,7 @@ def fake_fetch(monkeypatch):
     )
     monkeypatch.setattr(fetch_pixels.gym, "make", lambda *args, **kwargs: Source(**kwargs))
     monkeypatch.setattr(fetch_pixels, "snapshot", snapshot)
+    monkeypatch.setattr(fetch_pixels, "record_reset", lambda source: None)
     monkeypatch.setattr(fetch_pixels, "_image", image)
     monkeypatch.setattr(
         fetch_pixels,
