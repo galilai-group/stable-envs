@@ -54,6 +54,10 @@ ROBOT_JOINTS = (
 )
 OBJECT_JOINT = ("object_x", "object_y", "object_z", "object_quat_w", "object_quat_x", "object_quat_y", "object_quat_z")
 GOAL_NAMES = ("goal_x", "goal_y", "goal_z")
+#: The mocap target of the gripper, where Gymnasium Robotics draws the translucent mocap markers.
+MOCAP_NAMES = ("mocap_x", "mocap_y", "mocap_z", "mocap_quat_w", "mocap_quat_x", "mocap_quat_y", "mocap_quat_z")
+#: Width of the compact render row after ``qpos``: the goal and the mocap target.
+ROW_TAIL = len(GOAL_NAMES) + len(MOCAP_NAMES)
 
 # Compiled robot0:blue color identifies the geoms controlled by arm.color.
 BLUE = (0.086, 0.506, 0.767)
@@ -338,6 +342,7 @@ def _build_bundle(scene: str) -> _Bundle:
         object=obj,
         arm=arm,
         goal_mocap=int(m.body_mocapid[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "se:goalbody")]),
+        mocap=int(m.body_mocapid[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "robot0:mocap")]),
         robot=[g for g in range(m.ngeom) if "robot0:" in gname(g)],
         sky=_skybox(m),
         markers=(np.asarray(translucent, np.int64), marker_groups),
@@ -360,7 +365,7 @@ def _build_bundle(scene: str) -> _Bundle:
     ]
     b.movers = np.array([g for g in range(m.ngeom) if g not in b.static], np.int64)
 
-    names = list(ROBOT_JOINTS) + (list(OBJECT_JOINT) if b.has_object else []) + list(GOAL_NAMES)
+    names = list(ROBOT_JOINTS) + (list(OBJECT_JOINT) if b.has_object else []) + list(GOAL_NAMES) + list(MOCAP_NAMES)
     got = []
     for j in range(m.njnt):
         nm = (mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_JOINT, j) or "").replace("robot0:", "")
@@ -368,12 +373,20 @@ def _build_bundle(scene: str) -> _Bundle:
             got += list(OBJECT_JOINT)
         else:
             got.append(nm.replace("_joint", ""))
-    assert tuple(got) == tuple(names[:-3]), (
-        f"{scene}: declared joint names {tuple(names[:-3])} do not match the model's layout {tuple(got)}"
+    assert tuple(got) == tuple(names[:-ROW_TAIL]), (
+        f"{scene}: declared joint names {tuple(names[:-ROW_TAIL])} do not match the model's layout {tuple(got)}"
     )
     b.state_names = tuple(names)
     _MODEL_CACHE[scene] = b
     return b
+
+
+def _load_row(d, info, nq: int, row) -> None:
+    """Write one compact render row into ``d``: the joint positions, the goal and the mocap target."""
+    d.qpos[:] = row[:nq]
+    d.mocap_pos[info["goal_mocap"]] = row[nq : nq + 3]
+    d.mocap_pos[info["mocap"]] = row[nq + 3 : nq + 6]
+    d.mocap_quat[info["mocap"]] = row[nq + 6 : nq + 10]
 
 
 def _renderer(scene: str, res: int):
@@ -492,7 +505,12 @@ class FetchBase(Env):
         self.state_dim = len(b.state_names)
         self.state_names = b.state_names
         # Reach omits the object joint, so the compact projection width depends on the scene.
-        self.state_layout = ((("qpos",), int(b.nq), 0), (("goal",), 3, int(b.nq)))
+        self.state_layout = (
+            (("qpos",), int(b.nq), 0),
+            (("goal",), 3, int(b.nq)),
+            (("mocap", "position"), 3, int(b.nq) + 3),
+            (("mocap", "quaternion"), 4, int(b.nq) + 6),
+        )
         super().__init__(
             num_envs=num_envs,
             size=size,
@@ -502,7 +520,9 @@ class FetchBase(Env):
             seed=seed,
         )
         self._b = b
-        assert b.nq + 3 == self.state_dim, f"{type(self).__name__}: model nq={b.nq} but state_dim={self.state_dim}"
+        assert b.nq + ROW_TAIL == self.state_dim, (
+            f"{type(self).__name__}: model nq={b.nq} but state_dim={self.state_dim}"
+        )
         self._check_plate_is_constant()
 
     def _close(self) -> None:
@@ -797,7 +817,10 @@ class FetchBase(Env):
         wp = c.wp
         qpos = wp.to_torch(c.wd.qpos)
         qpos[:n] = s[:, : b.nq]
-        wp.to_torch(c.wd.mocap_pos)[:n, info["goal_mocap"]] = s[:, b.nq : b.nq + 3]
+        mocap_pos = wp.to_torch(c.wd.mocap_pos)
+        mocap_pos[:n, info["goal_mocap"]] = s[:, b.nq : b.nq + 3]
+        mocap_pos[:n, info["mocap"]] = s[:, b.nq + 3 : b.nq + 6]
+        wp.to_torch(c.wd.mocap_quat)[:n, info["mocap"]] = s[:, b.nq + 6 : b.nq + 10]
         mat = wp.to_torch(c.wm.mat_rgba)
         m0 = info["mat0"]
         mat[:n, m0 + info["floor"], :3] = sty["floor.color"][lo:hi]
@@ -848,7 +871,7 @@ class FetchBase(Env):
         alone leaves the arm unchanged. It is shared by variants of each scene.
         """
         rng = rng or self.rng
-        pool = _state_pool(self.SCENE, self.REF_ID, self.state_dim, self.state_dim - 3)
+        pool = _state_pool(self.SCENE, self.REF_ID, self.state_dim, self.state_dim - ROW_TAIL)
         return pool[rng.integers(0, len(pool), int(batch))].copy()
 
     @classmethod
@@ -862,13 +885,8 @@ class FetchBase(Env):
 
     @classmethod
     def reference_render(cls, env, states) -> np.ndarray:
-        """Render compact states through the reference after restoring joints and goal.
-
-        Align mocap markers to the gripper before drawing so their positions do
-        not depend on previous renders.
-        """
+        """Render compact states through the reference after restoring joints, goal and mocap target."""
         import mujoco
-        from gymnasium_robotics.utils import mujoco_utils
 
         u = env.unwrapped
         m, d = u.model, u.data
@@ -879,10 +897,10 @@ class FetchBase(Env):
             d.qpos[:] = st[:nq]
             d.qvel[:] = 0.0
             u.goal = st[nq : nq + 3].copy()
+            d.mocap_pos[0] = st[nq + 3 : nq + 6]
+            d.mocap_quat[0] = st[nq + 6 : nq + 10]
             mujoco.mj_forward(m, d)
-            mujoco_utils.reset_mocap2body_xpos(m, d)
-            mujoco.mj_forward(m, d)
-            got = np.concatenate([d.qpos[:nq], np.asarray(u.goal, np.float64)])
+            got = np.concatenate([d.qpos[:nq], np.asarray(u.goal, np.float64), d.mocap_pos[0], d.mocap_quat[0]])
             # mj_forward renormalizes free-joint quaternions, so float32 snapshots need a small tolerance.
             err = float(np.abs(got - st).max())
             if err > 1e-5:
@@ -944,6 +962,8 @@ def _state_pool(scene: str, ref_id: str, state_dim: int, nq: int, n: int = 512) 
             q[adr + 3 : adr + 7] = [np.cos(yaw / 2), 0.0, 0.0, np.sin(yaw / 2)]
         out[i, :nq] = q
         out[i, nq : nq + 3] = np.asarray(u.goal, np.float64)
+        out[i, nq + 3 : nq + 6] = u.data.mocap_pos[0]
+        out[i, nq + 6 : nq + 10] = u.data.mocap_quat[0]
     env.close()
     _POOL_CACHE[scene] = out
     return out

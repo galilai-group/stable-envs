@@ -166,7 +166,6 @@ def render(env, states=None, size=None, supersample=None, variation=None, style=
 def draw(scene, rows, values, ss, device_type, images):
     """Draw compact ``rows`` with appearance ``values`` into ``(B, size, size, 3)`` uint8 ``images`` in place."""
     import mujoco
-    from gymnasium_robotics.utils import mujoco_utils
     from OpenGL import GL
 
     from . import envs as fetch
@@ -240,11 +239,7 @@ def draw(scene, rows, values, ss, device_type, images):
                 cam["elevation"] + values["camera.elevation_delta"][i, 0],
             )
             model.cam_pos[b.info["cam"]], model.cam_quat[b.info["cam"]] = pos, quat
-            data.qpos[:] = row[: b.nq]
-            data.mocap_pos[b.info["goal_mocap"]] = row[b.nq : b.nq + 3]
-            mujoco.mj_forward(model, data)
-            # Gymnasium Robotics puts the mocap markers on the gripper before it draws.
-            mujoco_utils.reset_mocap2body_xpos(model, data)
+            fetch._load_row(data, b.info, b.nq, row)
             mujoco.mj_forward(model, data)
             renderer.update_scene(data, camera=b.info["cam"])
             if readback is not None:
