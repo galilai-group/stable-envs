@@ -269,3 +269,4 @@ The scene has a cube, a drawer, a window and two button locks. The agent changes
 - `HumanoidMazeGiantNavigate` on CUDA isn't reproducible across processes on at least one GPU.
 - MuJoCo Warp orders contacts with atomic operations, so two runs from one state can differ by rounding. Use `simulation_backend="native"` when you need results equal to OGBench.
 - The default CPU `numba` frames differ from the `backend="opengl"` frames that `visual_fidelity` records. Only `backend="opengl"` gives the frames of the source.
+- After a step, a Cube frame shows the cube at the position of the last physics substep. OGBench's Cube step doesn't update the derived positions after its last substep, so an OGBench frame shows the cube one substep behind. After steps, the mean squared difference from OGBench's frames was 1 to 2.3 (on the 0-255 scale). Scene frames don't have this difference.
