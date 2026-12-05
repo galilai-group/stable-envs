@@ -37,9 +37,10 @@ def _figure_per_instance(env) -> np.ndarray:
         for position, shape in zip(positions[:number], shapes[:number], strict=True):
             ax.add_patch(Rectangle(position, shape[0], shape[1], facecolor=wall))
         goal = sty["goal.color"][instance].cpu().numpy() / 255.0
-        ax.add_patch(
-            Circle(rows[instance, 2:4], float(sty["goal.radius"][instance].item()), facecolor=goal, alpha=0.5)
-        )
+        if sty["rendering.show_goal"][instance] > 0.5:
+            ax.add_patch(
+                Circle(rows[instance, 2:4], float(sty["goal.radius"][instance].item()), facecolor=goal, alpha=0.5)
+            )
         agent = sty["agent.color"][instance].cpu().numpy() / 255.0
         ax.add_patch(Circle(cached[instance], float(sty["agent.radius"][instance].item()), facecolor=agent))
         fig.tight_layout(pad=0)

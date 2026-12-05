@@ -30,7 +30,7 @@ def _imports():
     return FigureCanvasAgg, Figure, Circle, Rectangle
 
 
-def _figure(world, background, walls, wall_color, goal, goal_radius, goal_color):
+def _figure(world, background, walls, wall_color, goal, goal_radius, goal_color, show_goal=True):
     FigureCanvasAgg, Figure, Circle, Rectangle = _imports()
     fig = Figure(figsize=(5, 5))
     FigureCanvasAgg(fig)
@@ -43,7 +43,8 @@ def _figure(world, background, walls, wall_color, goal, goal_radius, goal_color)
     ax.set_facecolor(background)
     for position, shape in walls:
         ax.add_patch(Rectangle(position, shape[0], shape[1], facecolor=wall_color))
-    ax.add_patch(Circle(goal, goal_radius, facecolor=goal_color, alpha=0.5))
+    if show_goal:
+        ax.add_patch(Circle(goal, goal_radius, facecolor=goal_color, alpha=0.5))
     return fig, ax
 
 
@@ -58,14 +59,15 @@ class _Plate:
     the patches (the spines), which are drawn again over a disc near the frame edge.
     """
 
-    def __init__(self, world, background, walls, wall_color, goal, goal_radius, goal_color):
-        self.fig, self.ax = _figure(world, background, walls, wall_color, goal, goal_radius, goal_color)
+    def __init__(self, world, background, walls, wall_color, goal, goal_radius, goal_color, show_goal=True):
+        self.fig, self.ax = _figure(world, background, walls, wall_color, goal, goal_radius, goal_color, show_goal)
         self.fig.tight_layout(pad=0)
         canvas = self.fig.canvas
         canvas.draw()
         self.region = canvas.copy_from_bbox(self.fig.bbox)
         self.rgb = _rgb(self.fig).copy()
-        patch_z = self.ax.patches[-1].get_zorder()
+        # With no wall and no goal, the patch z-order is the Matplotlib default of 1.
+        patch_z = max((patch.get_zorder() for patch in self.ax.patches), default=1)
         children = [a for a in self.ax.get_children() if a is not self.ax.patch]
         self.above = [a for a in sorted(children, key=lambda a: a.get_zorder()) if a.get_zorder() > patch_z]
         shown = [a.get_visible() for a in self.above]
@@ -143,11 +145,16 @@ class GoalPainter:
         agent_radius: np.ndarray,
         agent_color: np.ndarray,
         out: np.ndarray,
+        show_goal: np.ndarray | None = None,
     ) -> np.ndarray:
-        """Write ``(B, H, W, 3)`` uint8 goal frames from per-environment NumPy rows into ``out``."""
+        """Write ``(B, H, W, 3)`` uint8 goal frames from per-environment NumPy rows into ``out``.
+
+        ``show_goal`` selects the environments that draw the goal disc; all of them if None.
+        """
         n = len(agent)
         for instance in range(n):
             count = int(number[instance])
+            visible = True if show_goal is None else bool(show_goal[instance])
             walls = list(zip(positions[instance, :count], shapes[instance, :count], strict=True))
             args = (
                 background[instance],
@@ -156,8 +163,9 @@ class GoalPainter:
                 goal[instance],
                 float(goal_radius[instance]),
                 goal_color[instance],
+                visible,
             )
-            key = b"".join(
+            key = bytes([visible]) + b"".join(
                 np.ascontiguousarray(a).tobytes()
                 for a in (
                     background[instance],

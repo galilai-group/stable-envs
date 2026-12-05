@@ -22,8 +22,9 @@ SOURCES = {
 class NativeNavigationReference:
     """One independent pinned stable-worldmodel environment per batch environment."""
 
-    def __init__(self, domain, num_envs=1, options=None, persistent_values=None):
+    def __init__(self, domain, num_envs=1, options=None, persistent_values=None, **source_kwargs):
         module_name, class_name, kwargs = SOURCES[domain]
+        kwargs = {**kwargs, **source_kwargs}
         cls = getattr(importlib.import_module(module_name), class_name)
         self.domain = domain
         self.num_envs = int(num_envs)
