@@ -330,6 +330,11 @@ class PushT(Env):
     def _set_state(self, state):
         self._simulator.set_state(state)
 
+    def _splice_states(self, rows, fresh, kept):
+        from .simulation.batch import splice_contact_caches
+
+        return super()._splice_states(rows, *splice_contact_caches(rows, fresh, kept))
+
     def _step(self, actions, *, active=None):
         return self._simulator.step(actions, active=active)
 

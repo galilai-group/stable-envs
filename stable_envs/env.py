@@ -649,8 +649,9 @@ class Env:
 
         The state is copied in, so later changes to ``state`` don't reach the environment. With ``rows``, only the
         selected rows of ``state`` are copied in: a selected row then equals that row after ``set_state(state)``,
-        and the other rows keep their state bit for bit, up to the zero padding of ``state_history_leaves``. A
-        selection of no row changes nothing.
+        and the other rows keep their state bit for bit, up to the zero padding of ``state_history_leaves`` and the
+        slots of a solver cache that the family sizes for its rows (see ``_splice_states``). A selection of no row
+        changes nothing.
 
         Args:
             state: A full state from ``get_state``, ``reset`` or ``step``, with batch size ``(num_envs,)``.
@@ -681,8 +682,16 @@ class Env:
                     raise ValueError(f"{where}: the State fields differ from the live State: {names}")
                 if not bool(mask.any()):
                     return
-                state = splice_rows(mask, state, live, self.state_history_leaves)
+                state = self._splice_states(mask, state, live)
         self._set_state(state)
+
+    def _splice_states(self, rows: torch.Tensor, fresh: State, kept: State) -> State:
+        """A State with the batch ``rows`` (a bool mask) of ``fresh`` and the other rows of ``kept``.
+
+        A family overrides this hook when the width of a State field depends on the rows, such as a contact cache
+        sized for the body shapes of the batch.
+        """
+        return splice_rows(rows, fresh, kept, self.state_history_leaves)
 
     def _set_state(self, state: State) -> None:
         """Restore every row from a full state; a family overrides this hook, not ``set_state``."""
@@ -1612,7 +1621,7 @@ class Env:
         continues its random stream, as ``reset(seed=None)`` does.
 
         With ``rows``, the other rows keep their State and variation bit for bit, up to the zero padding of
-        ``state_history_leaves``. The reset resets the full batch, once for the rows without a seed and once for the
+        ``state_history_leaves`` and the slots of a solver cache that the family sizes for its rows. The reset resets the full batch, once for the rows without a seed and once for the
         others, and copies the selected rows into the kept State and variation. It also reseeds the random streams
         of the other rows that the State doesn't hold. If a reset raises, the State and variation stay as they were.
 
@@ -1669,7 +1678,7 @@ class Env:
                 if n:
                     # A reset can read the State it replaces, such as the last action that PushT draws.
                     self._set_state(before)
-                state = splice_rows(pick, self._reset(group_seed, options), state, self.state_history_leaves)
+                state = self._splice_states(pick, self._reset(group_seed, options), state)
                 current = self.get_variation()
                 variation = torch.where(pick.to(current.device)[:, None], current, variation.to(current.device))
         except BaseException:

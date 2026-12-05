@@ -117,6 +117,96 @@ def _declare_contact_variants(leaves):
         StateSchema("PushT", [Field(*leaf, group_of(leaf[0], leaf[2])) for leaf in variant])
 
 
+#: Convex pieces of each body shape, in the order of the source's ``shapes`` list: o, L, T, Z, square, I,
+#: small_tee and +.
+SHAPE_PIECES = (1, 2, 2, 2, 1, 1, 2, 3)
+
+
+def contact_slots(pieces, circle):
+    """The key of each contact cache slot of a batch with ``pieces`` convex pieces per body, in solver order.
+
+    A key is ``("pair", agent piece, block piece, point)`` or ``("wall", body, piece, wall, point)``. With the disc
+    agent (``circle``), an agent and block pair has one point and the agent has no wall slots. A disc agent in a
+    batch of polygon agents uses point 0 of the pairs of its piece 0, so its contacts keep their keys.
+    """
+    points = (0,) if circle else (0, 1)
+    slots = [("pair", a, b, p) for a in range(1 if circle else pieces) for b in range(pieces) for p in points]
+    slots += [
+        ("wall", body, piece, wall, p)
+        for body in range(1 if circle else 0, 2)
+        for piece in range(pieces)
+        for wall in range(4)
+        for p in (0, 1)
+    ]
+    return slots
+
+
+def contact_layouts(state):
+    """Each row's ``(pieces, circle)`` from the body shapes in ``state``, as two ``(rows,)`` CPU tensors.
+
+    The contact cache of a batch has the layout of ``contact_slots(pieces.max(), circle.all())``.
+    """
+    shape = {
+        body: get_field(state, f"anchor/variation/{body}/shape/current/value").reshape(-1).to("cpu", torch.int64)
+        for body in ("agent", "block")
+    }
+    pieces = torch.tensor(SHAPE_PIECES)
+    return torch.maximum(pieces[shape["agent"]], pieces[shape["block"]]), shape["agent"] == 0
+
+
+def relayout_contacts(state, source, target):
+    """``state`` with its contact cache moved from the slot layout ``source`` to ``target``.
+
+    Each layout is a ``(pieces, circle)`` pair of ``contact_slots``. A slot that ``target`` lacks is dropped, and
+    a new slot is empty. A row whose bodies fit ``target`` has no contact in a dropped slot.
+    """
+    if source == target:
+        return state
+    index = {key: i for i, key in enumerate(contact_slots(*target))}
+    old = contact_slots(*source)
+    kept = [i for i, key in enumerate(old) if key in index]
+    schema = schema_of(state)
+    fields = unfold(state)
+    values = {"/".join((key,) if isinstance(key, str) else key): fields.get(key) for key in fields.keys(True, True)}
+    for name, empty in zip(_CONTACT_FIELDS, (0, -1), strict=True):
+        cache = values[name]
+        moved = cache.new_full((cache.shape[0], len(index)), empty)
+        moved[:, [index[old[i]] for i in kept]] = cache[:, kept]
+        values[name] = moved
+    if schema is None:
+        state = state.clone()
+        for name in _CONTACT_FIELDS:
+            state.set(tuple(name.split("/")), values[name])
+        return state
+    declared = []
+    for key in schema.order:
+        if key not in schema.groups:
+            declared.append(Field(key, None, schema.kept[key], None))
+            continue
+        for field in schema.groups[key].fields:
+            shape = (len(index),) if field.name in _CONTACT_FIELDS else field.shape
+            declared.append(Field(field.name, shape, field.dtype, field.group))
+    return StateSchema(schema.name, declared).fold(values, state.batch_size, state.device)
+
+
+def splice_contact_caches(rows, fresh, kept):
+    """``fresh`` and ``kept`` with the contact cache layout of the State that takes ``rows`` of ``fresh``.
+
+    ``rows`` is a ``(rows,)`` bool mask. Each State's cache has the layout of its own bodies, and the spliced
+    State's cache has the layout of the bodies of its rows, which a restore of it builds.
+    """
+    pick = rows.to("cpu")
+    (fresh_pieces, fresh_circle), (kept_pieces, kept_circle) = contact_layouts(fresh), contact_layouts(kept)
+    target = (
+        int(torch.where(pick, fresh_pieces, kept_pieces).max()),
+        bool(torch.where(pick, fresh_circle, kept_circle).all()),
+    )
+    return (
+        relayout_contacts(fresh, (int(fresh_pieces.max()), bool(fresh_circle.all())), target),
+        relayout_contacts(kept, (int(kept_pieces.max()), bool(kept_circle.all())), target),
+    )
+
+
 #: Fields a folded State leaves out. The goal image is a frame of the goal pose, which a restore draws again; an
 #: export would otherwise copy its 150 kB per environment on every step.
 UNFOLDED = frozenset({"current/goal_image"})
