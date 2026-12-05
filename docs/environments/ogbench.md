@@ -27,11 +27,32 @@ Each maze class name has three parts:
 - The maze size: `Medium`, `Large`, `Giant` or `Teleport`. The teleport maze has cells that move the agent to another cell.
 - The dataset: `Navigate`, `Stitch` or `Explore`. The suffix selects the OGBench task and leaves the frames unchanged: classes that differ only in the suffix have the same clips. The exception is `PointMazeLargeNavigate`, which draws OGBench's state-observation scene, with a checker floor, white walls and the goal disc.
 
+The argument `ob_type` selects the scene, as OGBench's argument of that name does. `ob_type="pixels"` draws the scene of OGBench's pixel observations, with gray walls and no goal. `ob_type="states"` draws the state-observation scene, with the checker floor, white walls, the light that follows the body and the goal disc. The default is the scene of the class: `"states"` for `PointMazeLargeNavigate` and `"pixels"` for the other classes. In the state-observation scene, the compact render rows also hold the goal position. The step output `observation` is OGBench's state observation for each value of `ob_type`.
+
+The maze classes take the task arguments of OGBench's maze:
+
+| Argument | Default | Effect |
+|---|---|---|
+| `terminate_at_goal` | `True` | Sets `terminated` when the body reaches the goal. |
+| `success_timing` | `"post"` | Computes the success, the reward and `terminated` before (`"pre"`) or after (`"post"`) the action. |
+| `add_noise_to_goal` | `True` | Adds OGBench's noise to the goal cell of a task. |
+| `reward_task_id` | `None` | Selects OGBench's single-task mode: each reset starts this task (0 selects task 1), the reset options `task_id` and `task_info` have no effect, and the reward is 0 at the goal and -1 at other positions. |
+
+OGBench's single-task environments, such as `pointmaze-large-singletask-task2-v0`, use `reward_task_id`, `add_noise_to_goal=False` and `success_timing="pre"`.
+
+stable-envs does not have OGBench's arena maze (`maze_type="arena"`) and ball maze (the `antsoccer` tasks) yet. A name such as `PointMazeArenaNavigate` or `AntSoccerArenaNavigate` raises `NotImplementedError`.
+
+`env.source_info(state)` gives OGBench's maze info for each batch row of a state: `observation` (OGBench's state observation), `xy`, `qpos`, `qvel` and `success` (1.0 when `xy` is in the goal tolerance, else 0.0). The values come from the state. After a teleport, the step outputs hold the position before the teleport, and `source_info` holds the position after it. With `success_timing="pre"`, the step `success` is that of the state before the step. `prev_qpos` and `prev_qvel` are not in the state, so `source_info` does not give them.
+
 ## Simulation
 
 The maze [state](../terms.md#state) holds the joint positions and velocities of the body, the clock and the solver warm start, the task and goal, and the generators. It has one tensor for each group: `maze.physics.float64` changes on every step, and `maze.host.float64`, `maze.host.int64`, `maze.host.uint8` and `maze.host.bool` change only at reset, restore and teleport. The fields are `root.position`, `root.orientation` and `joints.position` (the point body has only `root.position`), `root.velocity`, `joints.velocity`, `simulator.time`, `simulator.warmstart`, `task.goal_pos`, `task.id` and `rng.*`. Read a field by name with `snv.get_field(state, "root.position")`.
 
-A reset draws the task from NumPy's legacy global RNG, as OGBench does, and each environment keeps its own copy of that RNG in the state. The reset option `task_id` selects one of the five OGBench evaluation tasks instead: `reset(seed, options={"task_id": 3})` gives task 3 to every environment, and `options={"task_id": [1, 2, 3, 4]}` gives one task to each environment. The start and the goal are the cells of the task, with the noise that OGBench adds, and `task.id` holds the task. As in OGBench, a reset with `task_id` does not draw a task from the RNG. The mazes refuse OGBench's `task_info` option. `OGBCube` and `OGBScene` also accept one `task_id` for each environment.
+A reset draws the task from NumPy's legacy global RNG, as OGBench does, and each environment keeps its own copy of that RNG in the state. The reset option `task_id` selects one of the five OGBench evaluation tasks instead: `reset(seed, options={"task_id": 3})` gives task 3 to every environment, and `options={"task_id": [1, 2, 3, 4]}` gives one task to each environment. The start and the goal are the cells of the task, with the noise that OGBench adds, and `task.id` holds the task. As in OGBench, a reset with `task_id` does not draw a task from the RNG. `OGBCube` and `OGBScene` also accept one `task_id` for each environment.
+
+The reset option `task_info` gives the start and the goal cells, as OGBench's option of that name: `options={"task_info": {"init_ij": (1, 1), "goal_ij": (6, 6)}}` gives these cells to every environment. The cells can also be `(num_envs, 2)` arrays, or the option can be a list with one mapping for each environment. The reset adds OGBench's noise to the cells, and `task.id` is 0. When the options have both `task_id` and `task_info`, `task_id` selects the task, as in OGBench.
+
+The maze classes take one seed for each row (`row_seeds`): `reset(seed=[5, 9, 11])` resets each environment with its own seed, which seeds both the environment's generator and its copy of NumPy's legacy RNG. A row seed is in `[0, 2**32)`, because NumPy's legacy RNG takes 32-bit seeds. An int seed `s` gives row `i` the seed `s + i`, as before.
 
 ### Maze physics
 
@@ -109,9 +130,9 @@ A reset is the OGBench reset: resets, restores and variations run OGBench's own 
 
 ## Rendering
 
-The analytic ray caster `raycast3d` draws the maze, the body and the floor from the state on CPU or CUDA. On CPU, the render uses the Torch thread count (`torch.set_num_threads`). It draws batches of fewer than 256 frames on one thread when the scene has no tracking light, which is every class except `PointMazeLargeNavigate`.
+The analytic ray caster `raycast3d` draws the maze, the body and the floor from the state on CPU or CUDA. On CPU, the render uses the Torch thread count (`torch.set_num_threads`). It draws batches of fewer than 256 frames on one thread when the scene has no tracking light, which is the pixel scene (`ob_type="pixels"`).
 
-On CPU, `PointMazeLargeNavigate` draws the tracking light on the static pixels with Numba kernels that do all the frames of a render in one pass. The square roots and the powers of the light stay Torch operations on the same tensors as the Torch path, thus the frames are equal to the frames of the Torch path, byte for byte. Without Numba, the Torch path draws the light. The `ogbench` extra installs Numba.
+In the state-observation scene, the light follows the centre of mass of the body. For the ant and the humanoid, MuJoCo kinematics on CPU gives the position of the light in each frame. On CPU, the state-observation scene draws the tracking light on the static pixels with Numba kernels that do all the frames of a render in one pass. The square roots and the powers of the light stay Torch operations on the same tensors as the Torch path, thus the frames are equal to the frames of the Torch path, byte for byte. Without Numba, the Torch path draws the light. The `ogbench` extra installs Numba.
 
 ### Cube and Scene render backends
 

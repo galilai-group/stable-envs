@@ -75,6 +75,9 @@ def __getattr__(name: str) -> Any:
     """Resolve environment classes by canonical registry name."""
     if name in _registry.REGISTRY:
         return _registry.REGISTRY[name]
+    reason = _registry.unsupported_reason(name)
+    if reason is not None:
+        raise NotImplementedError(f"{name} is not available: {reason}")
     raise AttributeError(
         f"module 'stable_envs' has no attribute {name!r}. Environments are looked up by class "
         f"name: snv.list_envs() shows the {len(_registry.REGISTRY)} registered and "

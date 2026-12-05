@@ -252,6 +252,13 @@ FAMILIES = [
     pytest.param("FetchReach", {}, None, marks=pytest.mark.family("fetch"), id="FetchReach"),
     pytest.param("CraftaxClassicSymbolic", {}, None, marks=pytest.mark.family("craftax"), id="Craftax"),
     pytest.param(
+        "AntMazeMediumNavigate",
+        {},
+        {"variation": ["agent.color"]},
+        marks=pytest.mark.family("ogbench"),
+        id="AntMazeMediumNavigate",
+    ),
+    pytest.param(
         "PyFlytRocketLanding",
         {"simulation_backend": "numba"},
         None,
