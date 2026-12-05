@@ -13,8 +13,10 @@ pytestmark = pytest.mark.egl
 
 #: Steps after the reset at which the frames are compared; 49 is the last step before truncation.
 CHECKPOINTS = (0, 1, 10, 49)
-#: Largest per-frame mean squared error of the Numba rasterizer, on the 0-255 scale.
-NUMBA_MSE_MAX = 0.4
+#: Largest per-frame mean squared errors on the 0-255 scale. OpenGL draws the float32 render row, so a few edge
+#: pixels can differ from the frames of the float64 source state.
+OPENGL_MSE_MAX = 0.01
+NUMBA_MSE_MAX = 0.15
 
 
 @pytest.fixture(scope="module")
@@ -51,6 +53,6 @@ def test_frames_and_mocap_target_follow_the_source_after_reset_and_steps(scene: 
             np.testing.assert_array_equal(targets[k][0][i], data.mocap_pos[0])
             np.testing.assert_array_equal(targets[k][1][i], data.mocap_quat[0])
             expected = np.asarray(source.render())
-            np.testing.assert_array_equal(frames["opengl"][k][i], expected, err_msg=f"step {t}, row {i}")
-            mse = float(((frames["numba"][k][i].astype(np.float64) - expected) ** 2).mean())
-            assert mse < NUMBA_MSE_MAX, (t, i, mse)
+            for backend, bound in (("opengl", OPENGL_MSE_MAX), ("numba", NUMBA_MSE_MAX)):
+                mse = float(((frames[backend][k][i].astype(np.float64) - expected) ** 2).mean())
+                assert mse < bound, (backend, t, i, mse)
