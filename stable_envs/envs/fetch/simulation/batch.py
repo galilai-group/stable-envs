@@ -18,11 +18,13 @@ from .adapter import (
     VISUAL_LEAVES,
     _integer,
     _words,
+    episode_draws,
     episode_limits,
     fetch_schema,
     host_actions,
     host_active,
 )
+from .observations import ObservationLayout, observe
 
 #: Most physics threads of one batch.
 MAX_THREADS = 8
@@ -40,7 +42,7 @@ _STATE_BITS = (
     ("mocap_pos", "mjSTATE_MOCAP_POS"),
     ("mocap_quat", "mjSTATE_MOCAP_QUAT"),
 )
-_OUTPUTS = ("xpos", "xquat", "site_xpos")
+_OUTPUTS = ("xpos", "xquat", "site_xpos", "site_xmat", "cdof", "subtree_com")
 
 
 def physics_threads(num_envs: int) -> int:
@@ -303,7 +305,7 @@ class FetchInstances(SimulatorAdapter):
     def _init_instances(self, num_envs, device, task, reward_type):
         self.num_envs, self.device = int(num_envs), torch.device(device)
         self.task = t = FetchTask(task, reward_type)
-        self.schema = fetch_schema(t.nq, t.nv)
+        self.schema = fetch_schema(t.nq, t.nv, t.has_object)
         self.has_object = t.has_object
         self._closed = False
         B = self.num_envs
@@ -312,6 +314,9 @@ class FetchInstances(SimulatorAdapter):
         self._limits = np.full(B, 50, np.int64)
         self._goal = np.zeros((B, 3))
         self._anchor = np.repeat(t.anchor[None], B, 0)
+        self._object_start = np.zeros((B, 3))
+        self._object_angle = np.zeros((B, 1))
+        self._camera = np.zeros((B, 2))
         self._rngs = [None] * B
         self._words = None
 
@@ -361,14 +366,30 @@ class FetchInstances(SimulatorAdapter):
                 qpos[instance, t.object_qpos : t.object_qpos + 2] = object_xy
             if "block.start_position" in values:
                 qpos[instance, 15:17] = values["block.start_position"]
+            angle, self._camera[instance] = episode_draws(values)
             if "block.angle" in values:
-                angle = float(np.asarray(values["block.angle"]).reshape(-1)[0])
                 qpos[instance, 18:22] = [np.cos(angle / 2), 0, 0, np.sin(angle / 2)]
+            if t.has_object:
+                self._object_start[instance] = qpos[instance, t.object_qpos : t.object_qpos + 3]
+                self._object_angle[instance] = angle
             if "goal.start_position" in values:
                 self._goal[instance] = np.asarray(values["goal.start_position"], np.float64)
             if "block.mass" in values:
                 self._mass[instance] = float(np.asarray(values["block.mass"]).reshape(-1)[0])
         self._words = None
+
+    def _draws(self) -> dict[str, np.ndarray]:
+        """The State fields of the values each reset drew, by name."""
+        draws = {"task/camera_angle_delta": self._camera}
+        if self.has_object:
+            draws.update(
+                {"task/initial_object_position": self._object_start, "task/initial_object_angle": self._object_angle}
+            )
+        return draws
+
+    def _restore_draws(self, v):
+        for name, target in self._draws().items():
+            target[:] = v[name]
 
     def _rng_words(self):
         """PCG64 words of every environment; they change only when an environment resets or restores."""
@@ -416,7 +437,8 @@ class FetchBatchAdapter(FetchInstances):
             setattr(self, "_" + name, self.b.bind(name))
         self._qfrc, self._xfrc = self.b.bind("qfrc_applied"), self.b.bind("xfrc_applied")
         # Batch outputs are copied only for fields bound before a call.
-        self._xpos, self._xquat, self._site_xpos = (self.b.bind(name) for name in _OUTPUTS)
+        self._xpos, self._xquat, self._site_xpos, *self._observed = (self.b.bind(name) for name in _OUTPUTS)
+        self._layout = ObservationLayout(t.model, t.has_object, t.n_substeps)
         self._body_mass = None
         self._layouts: dict[str, StateLayout] = {}
         self._elapsed = np.zeros(B, np.int64)
@@ -455,8 +477,21 @@ class FetchBatchAdapter(FetchInstances):
             "terminated": np.zeros(B, bool),
             "truncated": np.zeros(B, bool),
             "success": np.zeros(B, np.float32),
+            "observation": np.zeros((B, self._layout.width)),
+            "achieved_goal": np.zeros((B, 3)),
+            "desired_goal": np.zeros((B, 3)),
         }
+        self._observe(np.arange(B))
         return self.get_state()
+
+    def _observe(self, ids):
+        """gymnasium-robotics' ``_get_obs`` of environments ``ids`` into the outputs, from the last kinematics."""
+        out = self._outputs
+        sites, xmat, cdof, com = (array[ids] for array in (self._site_xpos, *self._observed))
+        out["observation"][ids], out["achieved_goal"][ids] = observe(
+            self._layout, sites, xmat, cdof, com, self._qpos[ids], self._qvel[ids]
+        )
+        out["desired_goal"][ids] = self._goal[ids]
 
     def get_state(self) -> TensorDict:
         self._check_open()
@@ -475,6 +510,7 @@ class FetchBatchAdapter(FetchInstances):
                 "controller/position": self._grip_pos,
                 "controller/quaternion": self._grip_quat,
                 "goal": self._goal,
+                **self._draws(),
                 "lifecycle/elapsed_steps": self._elapsed[:, None],
                 "rng/state_words": words[:, 0:4],
                 "rng/increment_words": words[:, 4:8],
@@ -513,6 +549,7 @@ class FetchBatchAdapter(FetchInstances):
         self._goal[:] = v["goal"]
         self._time[:] = v["time"][:, 0]
         self._anchor[:] = v["task/initial_gripper_xpos"]
+        self._restore_draws(v)
         self._qfrc[:] = 0
         self._xfrc[:] = 0
         self.b.forward()
@@ -575,6 +612,7 @@ class FetchBatchAdapter(FetchInstances):
                     self._qpos[np.ix_(ids, t.fingers)] = 0.0
                     self.b.forward(ids)
             self._read_controller(ids)
+            self._observe(ids)
             achieved = self._site_xpos[ids, t.goal_site]
             d = np.linalg.norm(achieved - self._goal[ids], axis=-1)
             out = self._outputs

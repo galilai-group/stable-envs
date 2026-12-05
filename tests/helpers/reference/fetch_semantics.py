@@ -1,10 +1,29 @@
 """Independent pinned Fetch snapshots and public-State field extraction."""
 
 import copy
+import weakref
 
 import gymnasium as gym
 import numpy as np
 import torch
+
+#: The values that each source env's last reset drew, which the source doesn't keep after a step.
+_RESETS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def record_reset(env):
+    """Keep the object start pose that the reset of ``env`` drew; call it after every reset.
+
+    The comparisons reset without variation, so the camera offset is zero and the object angle is that of its
+    start quaternion about the vertical axis.
+    """
+    raw = env.unwrapped
+    q = raw.data.qpos
+    _RESETS[raw] = dict(
+        initial_object_position=q[15:18].copy() if raw.has_object else None,
+        initial_object_angle=np.array([2 * np.arctan2(q[21], q[18])]) if raw.has_object else None,
+        camera_angle_delta=np.zeros(2),
+    )
 
 
 def snapshot(env):
@@ -36,6 +55,7 @@ def snapshot(env):
         rng=copy.deepcopy(raw.np_random.bit_generator.state),
         controller_position=raw.data.xpos[gripper].copy(),
         controller_quaternion=raw.data.xquat[gripper].copy(),
+        **{key: value.copy() for key, value in _RESETS[raw].items() if value is not None},
     )
 
 
@@ -73,8 +93,13 @@ def source_state(rows):
         ("controller/position", "controller_position"),
         ("controller/quaternion", "controller_quaternion"),
         ("lifecycle/elapsed_steps", "elapsed"),
+        ("task/camera_angle_delta", "camera_angle_delta"),
     ]:
         columns[key] = torch.from_numpy(np.stack([np.atleast_1d(row[source]) for row in rows]))
+    has_object = "initial_object_position" in rows[0]
+    if has_object:
+        for key in ("initial_object_position", "initial_object_angle"):
+            columns[f"task/{key}"] = torch.from_numpy(np.stack([row[key] for row in rows]))
     for key, field in [("state_words", "state"), ("increment_words", "inc")]:
         words = [
             np.frombuffer(int(row["rng"]["state"][field]).to_bytes(16, "little"), dtype="<u4").astype(np.int64)
@@ -86,5 +111,5 @@ def source_state(rows):
     assert all(row["rng"]["bit_generator"] == "PCG64" for row in rows)
     from stable_envs.envs.fetch.simulation.adapter import fetch_schema
 
-    schema = fetch_schema(columns["qpos"].shape[1], columns["qvel"].shape[1])
+    schema = fetch_schema(columns["qpos"].shape[1], columns["qvel"].shape[1], has_object)
     return schema.fold(columns, [len(rows)])

@@ -162,6 +162,7 @@ Closing releases only what that environment owns. Rendering contexts that severa
 |---|---|
 | `OGBCube`, `OGBScene` | The keys of OGBench's task mode: `proprio/...`, `privileged/...`, `prev_qpos`, `prev_qvel`, `qpos`, `qvel`, `control` and `time`, then `success` and `goal`, the goal observation. Upstream returns `success` only from `step` and `goal` only from `reset`; `source_info` returns both for every state. Scene also has `prev_button_states` and `button_states`. After `set_task`, the result also has the `privileged/target_*` keys of OGBench's data-collection mode, for every row, and `goal` is NaN in the changed rows; `privileged/target_task` is an index into `("cube", "button", "drawer", "window")`, where OGBench gives the name. |
 | `PushT`, `PushTDiscrete` | The keys of diffusion_policy's PushT: `pos_agent`, `vel_agent`, `block_pose`, `goal_pose` and `n_contacts`. `goal_pose` comes from the goal leaves of the state's variation, as in the source. |
+| The Fetch classes | Gymnasium-Robotics' observation dict, `observation`, `achieved_goal` and `desired_goal`, and `is_success`, the key of its step info. After a PickAndPlace step the values equal the source up to rounding; see [Fetch](../environments/fetch.md#task). |
 
 The other classes raise `NotImplementedError`. Some of them return info in the task outputs of `step`.
 

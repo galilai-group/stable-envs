@@ -24,7 +24,7 @@
   {
    "key": "fetch_state",
    "leaves": 3,
-   "numel": 70,
+   "numel": 72,
    "dtypes": ["float64", "int64"]
   }
  ],

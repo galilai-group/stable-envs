@@ -67,7 +67,8 @@ def full_compare(state, refs):
         )
     from stable_envs.envs.fetch.simulation.adapter import fetch_schema
 
-    schema = fetch_schema(refs[0].unwrapped.model.nq, refs[0].unwrapped.model.nv)
+    raw = refs[0].unwrapped
+    schema = fetch_schema(raw.model.nq, raw.model.nv, bool(raw.has_object))
     schema.validate(state)
     for name, where in schema.slices.items():
         value = get_field(state, name)

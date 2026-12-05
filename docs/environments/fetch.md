@@ -23,6 +23,16 @@ The action has four values in [-1, 1]: the first three move the gripper in x, y 
 
 A task succeeds when the gripper (Reach) or the block (Push, Slide, PickAndPlace) is within 5 cm of the goal, and the step output reports it as `success`.
 
+The step outputs also have Gymnasium-Robotics' goal-conditioned observation, in float64:
+
+- `observation`: 10 values for Reach (gripper position, finger positions, gripper velocity and finger velocities) and 25 values for the tasks with an object (also the object position, its position relative to the gripper, its rotation as Euler angles, and its linear and angular velocities).
+- `achieved_goal`: the gripper position (Reach) or the object position.
+- `desired_goal`: the goal position.
+
+`env.source_info(state)` gives the same three keys for each row of a state, and `is_success`, the key of the source's step info. It computes them from the state only. For Reach, Push and Slide, and for the state of a reset, the values equal the source bit for bit. After a PickAndPlace step, the source reads the positions at the start of the last substep, so `source_info` computes these positions back from the state, and its values equal the source up to rounding (about 1e-15). The step outputs of the CPU batch and of `"source"` equal the source bit for bit for every task.
+
+An episode is truncated after 50 steps, as in the registered Gymnasium-Robotics tasks. The `max_episode_steps` constructor argument changes this limit, as `gymnasium.make(..., max_episode_steps=...)` does.
+
 Each task comes in three classes:
 
 - `Fetch<Task>` uses the sparse reward, which is 0 at the goal and -1 otherwise.
@@ -40,7 +50,9 @@ Each task comes in three classes:
 | `"mjwarp"` | error | [MuJoCo Warp](https://github.com/google-deepmind/mujoco_warp) |
 | `"source"` | Gymnasium-Robotics' `step`, one environment at a time | the same |
 
-The [state](../terms.md#state) has three tensors: `fetch_state.physics.float64` (`qpos`, `qvel`, `time`, `warmstart`, `controller.position` and `controller.quaternion`), `fetch_state.task.float64` (`task.initial_gripper_xpos` and `goal`) and `fetch_state.host.int64` (`lifecycle.elapsed_steps` and the `rng.*` words). Read a field by name with `snv.get_field(state, "qpos")`.
+The [state](../terms.md#state) has three tensors: `fetch_state.physics.float64` (`qpos`, `qvel`, `time`, `warmstart`, `controller.position` and `controller.quaternion`), `fetch_state.task.float64` (`task.initial_gripper_xpos`, `goal`, `task.initial_object_position`, `task.initial_object_angle` and `task.camera_angle_delta`) and `fetch_state.host.int64` (`lifecycle.elapsed_steps` and the `rng.*` words). Read a field by name with `snv.get_field(state, "qpos")`.
+
+The task fields keep the values that the reset of the episode drew: `task.initial_gripper_xpos` is the point from which the reset samples the object and goal positions, `goal` is the goal position, `task.initial_object_position` and `task.initial_object_angle` are the object start position and its rotation in radians about the vertical axis (the classes with an object), and `task.camera_angle_delta` is the camera offset of the reset option `camera.angle_delta`, or zero.
 
 `"auto"` steps on the CPU batch on every device. On CUDA, one copy moves the results to the device. The default is the same at every batch size, so a seed gives the same trajectory at every batch size ([Physics backends](../performance-tuning.md#physics-backends)).
 
@@ -66,6 +78,8 @@ On Linux, a CPU batch of at least `render_worker_min_rows` [states](../terms.md#
 ## Variation
 
 Every class has [variation leaves](../tutorials/variation.md) for the colors of the arm, the table, the floor, the sky and the goal, plus `camera.*`, `light.diffuse` and `rendering.transparent_arm`. The classes with an object also have `object.color` and `block.mass`, and `block.mass` changes the dynamics.
+
+The reset option `camera.angle_delta` has no visual effect, as in the source: the source moves the fixed cameras of the model, and Gymnasium-Robotics draws with its free camera. As every source visual leaf does, the option replaces the table, floor and object materials with their geom colors. The state keeps its value in `task.camera_angle_delta`.
 
 ## Classes
 

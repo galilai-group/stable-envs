@@ -68,12 +68,16 @@ class FetchSemantics:
         seed=0,
         *,
         simulation_backend="auto",
+        max_episode_steps=50,
     ):
         """``simulation_backend`` selects the physics; see ``fetch_backend``.
 
         ``"auto"`` steps on the CPU batch, bit-exact with gymnasium-robotics, on every device. On CUDA, one copy moves
-        its results to the device. ``"mjwarp"`` steps on MuJoCo Warp.
+        its results to the device. ``"mjwarp"`` steps on MuJoCo Warp. ``max_episode_steps`` is the step at which an
+        episode is truncated, as ``gymnasium.make(..., max_episode_steps=...)`` sets it; the registered value is 50.
         """
+        if type(max_episode_steps) is not int or max_episode_steps < 1:
+            raise ValueError(f"max_episode_steps must be a positive int, got {max_episode_steps!r}")
         _check_render_backend(backend)
         device = Env.resolve_device(device)
         reward_type = "dense" if "Dense" in self.REF_ID else "sparse"
@@ -84,6 +88,10 @@ class FetchSemantics:
             self._simulator = make_fetch_adapter(
                 num_envs, device, seed, self.SCENE, reward_type, simulation_backend=self.simulation_backend
             )
+        self.max_episode_steps = max_episode_steps
+        if max_episode_steps != 50:
+            self._simulator._set_episode_limits(np.full(num_envs, max_episode_steps))
+        self._task = None
         self.execution_mode = self._simulator.execution_mode
         # The batched backends return new output tensors on every step.
         self._step_outputs_owned = self.simulation_backend != "source"
@@ -242,8 +250,9 @@ class FetchSemantics:
         Any source visual leaf detaches the table, floor and object materials, revealing
         their geom colors (grey 0.5 instead of the material colors). ``background.color``
         colors the floor and fills the sky; ``light.intensity`` is absolute where
-        ``light.diffuse`` scales the registered light. The next reset restores the
-        registered materials first.
+        ``light.diffuse`` scales the registered light. ``camera.angle_delta`` moves the model's fixed cameras in
+        the source, and the source draws with its free camera, so the value only detaches the materials; the State
+        keeps it. The next reset restores the registered materials first.
         """
         selected = any(VISUAL_LEAVES & v.keys() for v in values)
         if not (selected or self._colors_detached):
@@ -355,8 +364,46 @@ class FetchSemantics:
         with wp.ScopedDevice(str(self.device)):
             return super()._render(*args, **kwargs)
 
+    def source_info(self, state):
+        """Return gymnasium-robotics' goal-conditioned observation and info for each batch row of ``state``.
+
+        The keys are those of the source's observation dict: ``"observation"`` (10 values for Reach, 25 for the
+        tasks with an object, in float64), ``"achieved_goal"`` and ``"desired_goal"``. ``"is_success"`` is the key of
+        the source's step info, which the source gives only from ``step``. The values are those of the source after
+        the reset or the step that gave ``state``, which ``step`` also returns as outputs.
+
+        The source reads the kinematics of the last ``mj_forward``. For Reach, Push and Slide, which run it after each
+        step, and for every State of a reset, the result equals the source bit for bit. PickAndPlace reads them at the
+        start of the last substep, so for its stepped rows the positions of that substep are computed back from the
+        State's positions, which equals the source up to rounding (about 1e-15). A ``block.mass`` other than the
+        registered mass also changes the velocities only by rounding.
+        """
+        from .simulation.batch import FetchTask
+        from .simulation.observations import ObservationLayout, state_observations
+
+        self._check_open("source_info")
+        self._validate_state(state)
+        if self._task is None:
+            task = FetchTask(self.SCENE, "dense" if "Dense" in self.REF_ID else "sparse")
+            self._task = (task, ObservationLayout(task.model, task.has_object, task.n_substeps))
+        task, layout = self._task
+        v = self._schema.views(state.detach().cpu(), ["qpos", "qvel", "goal", "lifecycle/elapsed_steps"], numpy=True)
+        observation, achieved = state_observations(
+            layout, v["qpos"], v["qvel"], v["lifecycle/elapsed_steps"][:, 0], forwarded=task.block_gripper
+        )
+        goal = np.array(v["goal"])
+        success = (np.linalg.norm(achieved - goal, axis=-1) < task.distance_threshold).astype(np.float32)
+        values = {"observation": observation, "achieved_goal": achieved, "desired_goal": goal, "is_success": success}
+        return TensorDict(
+            {key: torch.from_numpy(value).to(self.device) for key, value in values.items()},
+            [len(goal)],
+            device=self.device,
+        )
+
     def _close(self):
         self._simulator.close()
+        if getattr(self, "_task", None) is not None:
+            self._task[0].close()
         super()._close()
 
 
