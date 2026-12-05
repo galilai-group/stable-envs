@@ -29,14 +29,16 @@ def make_maze_adapter(
     loco: str = "point",
     maze: str = "large",
     simulation_backend: str | None = "auto",
+    task: dict | None = None,
 ) -> OGBMazeBatchAdapter | OGBMazeWarpAdapter:
+    """Maze environments on the backend that ``maze_backend`` selects; ``task`` holds the source's task arguments."""
     if maze_backend(device, simulation_backend) == "mjwarp":
         from .maze_batch import OGBMazeWarpAdapter
 
-        return OGBMazeWarpAdapter(num_envs, device, seed, loco=loco, maze=maze)
+        return OGBMazeWarpAdapter(num_envs, device, seed, loco=loco, maze=maze, task=task)
     from .maze_batch import OGBMazeBatchAdapter
 
-    return OGBMazeBatchAdapter(num_envs, device, seed, loco=loco, maze=maze)
+    return OGBMazeBatchAdapter(num_envs, device, seed, loco=loco, maze=maze, task=task)
 
 
 def manipulation_backend(device: str | torch.device, simulation_backend: str | None = "auto") -> str:

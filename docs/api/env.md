@@ -95,7 +95,7 @@ env.reset(seed=[None, 11, None, 12], rows=[1, 3])             # one seed for eac
 `reset` takes None, an int, or a list of `B` seeds, one for each row, also without `rows`:
 
 - An int seed `s` gives row `i` the seed `s + i` on every class, with or without `rows`.
-- A list of seeds needs a class with `row_seeds`: classic control, DM Control, Fetch, PushT, `PyFlytRocketLanding` and Craftax. Another class raises `NotImplementedError`. A row with an int seed starts the episode that this seed starts, in one full reset. A row with None continues its random stream, as in `reset(seed=None)`. Entries for rows that `rows` does not select are ignored. A row seed must be an int in `[0, row_seed_limit)`: `2**32` for DM Control, `2**31` for Craftax and `2**63` for the others.
+- A list of seeds needs a class with `row_seeds`: classic control, DM Control, Fetch, PushT, `PyFlytRocketLanding`, Craftax and the OGBench mazes. Another class raises `NotImplementedError`. A row with an int seed starts the episode that this seed starts, in one full reset. A row with None continues its random stream, as in `reset(seed=None)`. Entries for rows that `rows` does not select are ignored. A row seed must be an int in `[0, row_seed_limit)`: `2**32` for DM Control and the OGBench mazes, `2**31` for Craftax and `2**63` for the others.
 - Per-row `variation_values` in `options` have `B` rows, also with `rows`. The rows that `rows` does not select are ignored.
 
 A reset with `rows` resets the full batch and copies the selected rows into the State and variation that it keeps; the rows without a seed reset first. A seeded reset with `rows` also reseeds the random streams of the other rows that the State does not hold, such as a sampler of the next reset. If a reset raises, the State and variation stay as they were.
@@ -162,6 +162,7 @@ Closing releases only what that environment owns. Rendering contexts that severa
 |---|---|
 | `OGBCube`, `OGBScene` | The keys of OGBench's task mode: `proprio/...`, `privileged/...`, `prev_qpos`, `prev_qvel`, `qpos`, `qvel`, `control` and `time`, then `success` and `goal`, the goal observation. Upstream returns `success` only from `step` and `goal` only from `reset`; `source_info` returns both for every state. Scene also has `prev_button_states` and `button_states`. After `set_task`, the result also has the `privileged/target_*` keys of OGBench's data-collection mode, for every row, and `goal` is NaN in the changed rows; `privileged/target_task` is an index into `("cube", "button", "drawer", "window")`, where OGBench gives the name. |
 | `PushT`, `PushTDiscrete` | The keys of diffusion_policy's PushT: `pos_agent`, `vel_agent`, `block_pose`, `goal_pose` and `n_contacts`. `goal_pose` comes from the goal leaves of the state's variation, as in the source. |
+| The OGBench mazes | `observation` (OGBench's state observation), `xy`, `qpos`, `qvel` and `success`. Upstream returns `xy`, `qpos`, `qvel` and `success` only from `step`. `prev_qpos` and `prev_qvel` are not in a state and are not included. |
 
 The other classes raise `NotImplementedError`. Some of them return info in the task outputs of `step`.
 

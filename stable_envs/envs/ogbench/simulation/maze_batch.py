@@ -24,6 +24,7 @@ from .maze import (
     group_path,
     maze_schema,
     numpy_dtype,
+    reset_seeds,
     tree,
 )
 from .pcg import uint128_bytes
@@ -43,10 +44,10 @@ WARP_INTEGRATORS = {"point": int(mujoco.mjtIntegrator.mjINT_EULER)}
 
 
 class MazeTask:
-    """The source maze's static task description, read from one OGBench env."""
+    """The source maze's static task description, read from one OGBench env with the task arguments ``options``."""
 
-    def __init__(self, loco: str, maze: str):
-        env = _make_maze(loco, maze)
+    def __init__(self, loco: str, maze: str, options=None):
+        env = _make_maze(loco, maze, options)
         try:
             self.loco, self.maze = loco, maze
             self.model = env.model
@@ -211,10 +212,11 @@ class MazeRandom:
             if name.startswith("rng/")
         }
 
-    def seed(self, ids, seed):
-        for i in ids:
-            self.pcg[i] = np.random.Generator(np.random.PCG64(np.random.SeedSequence(int(seed) + int(i))))
-        self.mt.seed(ids, int(seed) + np.asarray(ids, np.int64))
+    def seed(self, ids, seeds):
+        """Seed environments ``ids`` with ``seeds``, one per environment, as the source's ``reset(seed=...)``."""
+        for i, seed in zip(ids, seeds, strict=True):
+            self.pcg[i] = np.random.Generator(np.random.PCG64(np.random.SeedSequence(int(seed))))
+        self.mt.seed(ids, np.asarray(seeds, np.int64))
 
     def sync(self, ids):
         """Write the generators of environments ``ids`` into the State columns."""
@@ -284,11 +286,13 @@ class MazeReset:
             rb.forward(pending, stage=mujoco.mjtStage.mjSTAGE_POS)
             pending = pending[self._ncon[pending].reshape(-1) > 0]
 
-    def sample(self, ids, rand: MazeRandom, seeded: bool, task_ids=None):
+    def sample(self, ids, rand: MazeRandom, seeded: bool, task_ids=None, task_cells=None):
         """Return ``(qpos, qvel, goal_pos, task_id)`` rows for environments ``ids`` and advance their RNGs.
 
-        ``task_ids`` (one per environment of ``ids``) are the evaluation tasks, as the source's ``task_id`` option;
-        None draws them.
+        ``task_ids`` (one per environment of ``ids``) are the evaluation tasks, as the source's ``task_id`` option.
+        ``task_cells``, the start and the goal cells (``(len(ids), 2)`` each), are the source's ``task_info`` option;
+        their environments get task id 0. With neither, the reset draws the task. As in the source, a
+        ``reward_task_id`` overrides both, and ``task_ids`` overrides ``task_cells``.
         """
         t = self.task
         n = len(ids)
@@ -297,15 +301,20 @@ class MazeReset:
         task_id = np.zeros((n, 1), np.int64)
         init = np.zeros((n, 2))
         mt = rand.mt
+        given = t.reward_task_id is None and task_ids is None and task_cells is not None
         if t.reward_task_id is not None:
             task_id[:] = t.reward_task_id
         elif task_ids is not None:
             task_id[:, 0] = task_ids
-        else:
+        elif not given:
             task_id[:, 0] = mt.randint(ids, 1, t.num_tasks + 1)
-        ij = np.array(t.tasks)[task_id[:, 0] - 1]
-        init[:] = t.add_noise(t.ij_to_xy(ij[:, 0]), mt, ids)
-        goal_xy = t.ij_to_xy(ij[:, 1])
+        if given:
+            init_ij, goal_ij = (np.asarray(cells, np.float64) for cells in task_cells)
+        else:
+            ij = np.array(t.tasks, np.float64)[task_id[:, 0] - 1]
+            init_ij, goal_ij = ij[:, 0], ij[:, 1]
+        init[:] = t.add_noise(t.ij_to_xy(init_ij), mt, ids)
+        goal_xy = t.ij_to_xy(goal_ij)
         if t.add_noise_to_goal:
             goal_xy = t.add_noise(goal_xy, mt, ids)
         goal[:, :2] = goal_xy
@@ -457,7 +466,7 @@ class _MazeInstances(SimulatorAdapter):
         self.loco, self.maze = loco, maze
         self.schema = maze_schema(loco)
         self._qpos, self._qvel, self.action_dim = BODIES[loco]
-        self.task = MazeTask(loco, maze) if task is None else task
+        self.task = task if isinstance(task, MazeTask) else MazeTask(loco, maze, task)
         self._random = MazeRandom(self.num_envs)
         self._outputs = MazeOutputs(self.task)
         self._closed = False
@@ -466,14 +475,12 @@ class _MazeInstances(SimulatorAdapter):
         if self._closed:
             raise RuntimeError(f"{type(self).__name__} is closed")
 
-    def _sample_reset(self, seed, task_ids=None):
+    def _sample_reset(self, seed, task_ids=None, task_cells=None):
         ids = np.arange(self.num_envs)
-        if seed is not None:
-            # Check the complete environment range before any environment resets.
-            np.random.RandomState(int(seed))
-            np.random.RandomState(int(seed) + self.num_envs - 1)
-            self._random.seed(ids, seed)
-        sample = self._sampler.sample(ids, self._random, seed is not None, task_ids)
+        seeds = reset_seeds(seed, self.num_envs)
+        if seeds is not None:
+            self._random.seed(ids, seeds)
+        sample = self._sampler.sample(ids, self._random, seeds is not None, task_ids, task_cells)
         self._random.sync(ids)
         return sample
 
@@ -508,7 +515,8 @@ class OGBMazeBatchAdapter(_MazeInstances):
     """OGBench maze environments stepped together in one float64 ``mujoco.batch`` (``NativeBatch``).
 
     Physics, observations, task outputs, resets and RNG streams equal the source's bit for bit. ``device``
-    selects output placement. The State is the format of ``OGBMazeAdapter``.
+    selects output placement. The State is the format of ``OGBMazeAdapter``. ``task`` is a ``MazeTask`` or the
+    source's task arguments (see ``TASK_DEFAULTS``).
     """
 
     execution_mode = "DELEGATED_CPU"
@@ -539,9 +547,9 @@ class OGBMazeBatchAdapter(_MazeInstances):
         self._host_groups = None
         self.reset(seed=seed)
 
-    def reset(self, seed=None, task_ids=None):
+    def reset(self, seed=None, task_ids=None, task_cells=None):
         self._check_open()
-        qpos, qvel, goal, task_id = self._sample_reset(seed, task_ids)
+        qpos, qvel, goal, task_id = self._sample_reset(seed, task_ids, task_cells)
         self.sim.reset()
         self.sim.set_physics({"qpos": qpos, "qvel": qvel})
         self._goal[:], self._task_id[:] = goal, task_id
@@ -789,9 +797,9 @@ class OGBMazeWarpAdapter(_MazeInstances):
             self._refill(np.flatnonzero(used))
             self._steps_since_refill = 0
 
-    def reset(self, seed=None, task_ids=None):
+    def reset(self, seed=None, task_ids=None, task_cells=None):
         self._check_open()
-        qpos, qvel, goal, task_id = self._sample_reset(seed, task_ids)
+        qpos, qvel, goal, task_id = self._sample_reset(seed, task_ids, task_cells)
         self.sim.reset()
         self.sim.set_physics({"qpos": qpos, "qvel": qvel})
         self._goal.copy_(torch.from_numpy(goal))
