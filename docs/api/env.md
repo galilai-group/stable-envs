@@ -36,10 +36,10 @@
 | `step(actions, rows=rows)` | the same, and a `(B,)` bool mask or row indices | a step result with batch size `(B,)` |
 | `get_state()`, `state` | nothing | State with batch size `(B,)` |
 | `set_state(state)` | State with batch size `(B,)` | None |
-| `set_state(state, rows=rows)` | State with batch size `(B,)`, and a `(B,)` bool mask or row indices | None |
 | `set_task(rows, seed, options)` | a row mask or indices, and None or one seed per row | State with batch size `(B,)` |
 | `goal_render_state(state)` | State with batch size `(N,)` | the goal frame as a RenderState or `(N, state_dim)` compact rows, for `render` |
 | `source_info(state)` | State with batch size `(N,)` | the upstream info, a TensorDict with batch size `(N,)` |
+| `set_state(state, rows=rows)` | State with batch size `(B,)`, and a `(B,)` bool mask or row indices | None |
 | `render(x)` | None for the live state, a state with batch size `(N,)`, or `(N, state_dim)` compact rows | `(N, H, W, 3)` uint8 frames |
 | `get_variation()` | nothing | `(B, variation_dim)` float32 |
 | `set_variation(v)` | a dict of leaf values, or a `(variation_dim,)` or `(B, variation_dim)` row | `(B, variation_dim)` float32 |
