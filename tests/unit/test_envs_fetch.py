@@ -36,7 +36,7 @@ def test_cell_builds_resets_steps_and_restores_state(cell):
     with snv.make(cell, num_envs=2, device="cpu", seed=3) as env:
         state = env.reset(seed=3)
         assert snv.get_field(state, "qpos").shape == (2, nq) and snv.get_field(state, "goal").shape == (2, 3)
-        assert env.state_dim == nq + 3
+        assert env.state_dim == nq + 10
         actions = np.random.default_rng(0).uniform(-1, 1, (2, 3, 4)).astype(np.float32)
         out = env.step(actions, frames=None)
         assert out["valid"].all()
@@ -121,11 +121,25 @@ def renderer_base() -> dict:
 
 
 @pytest.mark.parametrize("name,nq", [("FetchReach", 15), ("FetchPush", 22)])
-def test_renderer_state_is_qpos_plus_goal_and_roundtrips(renderer_base, name, nq):
+def test_renderer_state_is_qpos_goal_and_mocap_target_and_roundtrips(renderer_base, name, nq):
     r = renderer_base[name]
-    assert r["layout"] == {"qpos": [nq, 0], "goal": [3, nq]}
+    assert r["layout"] == {
+        "qpos": [nq, 0],
+        "goal": [3, nq],
+        "mocap.position": [3, nq + 3],
+        "mocap.quaternion": [4, nq + 6],
+    }
     assert r["state_names"][:3] == ["slide0", "slide1", "slide2"]
-    assert r["state_names"][-3:] == ["goal_x", "goal_y", "goal_z"]
+    assert r["state_names"][-10:-7] == ["goal_x", "goal_y", "goal_z"]
+    assert r["state_names"][-7:] == [
+        "mocap_x",
+        "mocap_y",
+        "mocap_z",
+        "mocap_quat_w",
+        "mocap_quat_x",
+        "mocap_quat_y",
+        "mocap_quat_z",
+    ]
     assert r["roundtrip_exact"]
 
 

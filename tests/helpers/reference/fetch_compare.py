@@ -23,6 +23,8 @@ def oracle(envs):
                 "warmstart": u.data.qacc_warmstart.copy(),
                 "position": u.data.xpos[i].copy(),
                 "quaternion": u.data.xquat[i].copy(),
+                "mocap_position": u.data.mocap_pos[0].copy(),
+                "mocap_quaternion": u.data.mocap_quat[0].copy(),
                 "goal": u.goal.copy(),
                 "elapsed": e._elapsed_steps,
                 "rng": r,
@@ -40,6 +42,7 @@ def compare_state(state, expected):
             assert np.array_equal(got, r[f]), (instance, f, np.max(abs(got - r[f])))
         for f in ("position", "quaternion"):
             assert np.array_equal(get_field(row, f"controller/{f}").numpy(), r[f]), (instance, f)
+            assert np.array_equal(get_field(row, f"mocap/{f}").numpy(), r[f"mocap_{f}"]), (instance, "mocap", f)
         assert get_field(row, "lifecycle/elapsed_steps").item() == r["elapsed"]
         for field, source in [("state_words", "state"), ("increment_words", "inc")]:
             value = sum(int(x) << (32 * i) for i, x in enumerate(get_field(row, f"rng/{field}")))

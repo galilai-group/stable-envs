@@ -194,7 +194,7 @@ def test_mjwarp_resets_masks_and_routing():
         active = torch.tensor([True, False, True, False, True, True], device="cuda")
         out = adapter.step(actions, active=active)
         held = ~active.cpu()
-        for name in ("qpos", "qvel", "controller/position", "lifecycle/elapsed_steps"):
+        for name in ("qpos", "qvel", "controller/position", "mocap/position", "lifecycle/elapsed_steps"):
             assert torch.equal(
                 snv.get_field(out["state"], name).cpu()[held], snv.get_field(start, name).cpu()[held]
             ), name

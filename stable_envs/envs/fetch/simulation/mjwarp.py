@@ -194,6 +194,8 @@ class FetchWarpAdapter(FetchInstances):
         self.batch.set_physics(
             {"qpos": qpos, "qvel": self._initial_qvel.expand(B, -1), "time": np.full(B, float(t.initial_time))}
         )
+        self._mocap_pos.copy_(self.batch.data("mocap_pos"))
+        self._mocap_quat.copy_(self.batch.data("mocap_quat"))
         self._read_controller()
         self._elapsed.zero_()
         self._outputs = {
@@ -231,6 +233,8 @@ class FetchWarpAdapter(FetchInstances):
                 "warmstart": f64(data("qacc_warmstart")),
                 "controller/position": f64(self._grip_pos),
                 "controller/quaternion": f64(self._grip_quat),
+                "mocap/position": f64(self._mocap_pos[:, self._mocap]),
+                "mocap/quaternion": f64(self._mocap_quat[:, self._mocap]),
                 "goal": self._goal64,
                 **self._draws_dev,
                 "lifecycle/elapsed_steps": self._elapsed[:, None],
@@ -251,6 +255,9 @@ class FetchWarpAdapter(FetchInstances):
         self.batch.set_physics({"qacc_warmstart": f32("warmstart")}, forward=False)
         self._grip_pos.copy_(f32("controller/position"))
         self._grip_quat.copy_(f32("controller/quaternion"))
+        self._mocap_pos[:, self._mocap] = f32("mocap/position")
+        self._mocap_quat[:, self._mocap] = f32("mocap/quaternion")
+        self.batch.set_physics({"mocap_pos": self._mocap_pos, "mocap_quat": self._mocap_quat}, forward=False)
         self._elapsed.copy_(v["lifecycle/elapsed_steps"][:, 0].to(dev))
         host = self.schema.views(state.cpu(), numpy=True)
         self._goal[:] = host["goal"]
@@ -280,8 +287,14 @@ class FetchWarpAdapter(FetchInstances):
         if t.relative:
             gripper = torch.zeros_like(action[:, 3]) if t.block_gripper else action[:, 3]
             ctrl = self._qpos[:, self._ctrl_qpos] + gripper[:, None]
-        self._mocap_pos[:, self._mocap] = self._grip_pos + action[:, :3] * 0.05
-        self._mocap_quat[:, self._mocap] = self._grip_quat + self._rot
+        target_pos, target_quat = self._grip_pos + action[:, :3] * 0.05, self._grip_quat + self._rot
+        if active is not None:
+            # Rows that do not step keep the mocap target of their last step.
+            column = active[:, None]
+            target_pos = torch.where(column, target_pos, self._mocap_pos[:, self._mocap])
+            target_quat = torch.where(column, target_quat, self._mocap_quat[:, self._mocap])
+        self._mocap_pos[:, self._mocap] = target_pos
+        self._mocap_quat[:, self._mocap] = target_quat
         self.batch.step(ctrl, mocap_pos=self._mocap_pos, mocap_quat=self._mocap_quat, active=active)
         if t.block_gripper:
             qpos = self._qpos.index_fill(1, self._fingers, 0.0)
