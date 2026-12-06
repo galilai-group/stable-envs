@@ -110,6 +110,29 @@ def test_raster_batches_rows_and_mixed_looks_alike(name, software_gl):
         env.close()
 
 
+@pytest.mark.parametrize("name", FAMILIES)
+def test_raster_frames_do_not_depend_on_the_order_of_looks(name, software_gl):
+    """Configurations share one compiled model and the skybox: a look draws the same frame before and after
+    another look compiles, and after its configuration is built again."""
+    from stable_envs.envs.ogbench import manipulation_raster as raster
+
+    env, state = _state(name, instances=2)
+    varied = state
+    for leaf, value in (*LOOK.items(), ("agent.opacity", [0.4]), ("target.opacity", [1.0])):
+        if leaf != "lock_color" or name == "OGBScene":
+            varied = _vary(varied, leaf, value)
+    try:
+        first = env.render(varied, backend="numba")
+        env.render(state, backend="numba")
+        assert torch.equal(env.render(varied, backend="numba"), first)
+        rigs = [rig for rig in raster._RIGS._d.values() if rig.family == name[3:]]
+        assert len(rigs) >= 2 and all(rig.scene.sky_tex is rigs[0].scene.sky_tex for rig in rigs)
+        raster._RIGS.clear()
+        assert torch.equal(env.render(varied, backend="numba"), first)
+    finally:
+        env.close()
+
+
 def test_raster_supersample_and_resize(software_gl):
     env, state = _state("OGBCube", instances=2)
     try:
