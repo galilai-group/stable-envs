@@ -48,7 +48,7 @@ def _key(family, columns, index, cell):
 
 
 class _Model:
-    """The private render model of one family: it compiles each configuration and gives per-row poses and colours."""
+    """The private render model of one family: it compiles each configuration and gives per-row geom colours."""
 
     def __init__(self, family):
         self.family = family
@@ -125,7 +125,7 @@ class _Rig:
         from .manipulation_opengl import cluster_meshes
 
         self.family = family
-        model = _model(family)
+        self.model = model = _model(family)
         env = model.env
         m, d = model.compile(columns, index)
         for ids in env._cube_target_geom_ids_list:
@@ -151,8 +151,8 @@ class _Rig:
         """Per-frame inputs of ``render.mujoco_raster`` for rows ``indices`` of host RenderState ``columns``."""
         import mujoco
 
-        env = _model(self.family).env
-        m, d = env.model, env.data
+        model = self.model
+        m, d = model.env.model, model.env.data
         qpos, mpos, mquat = (columns["pose", k] for k in ("qpos", "mocap_pos", "mocap_quat"))
         cube = np.ascontiguousarray(columns["appearance", "cube.color"], np.float32)
         agent = np.ascontiguousarray(columns["appearance", "agent.color"], np.float32)
@@ -167,7 +167,6 @@ class _Rig:
         gmat = np.empty((n, G, 9))
         rgba = np.empty((n, G, 4))
         objid = self.objid
-        model = _model(self.family)
         for k, i in enumerate(indices):
             d.qpos[:] = qpos[i]
             d.mocap_pos[:] = mpos[i]
@@ -254,7 +253,7 @@ def semantic(family, columns, cls):
             keys = getattr(rig, "reference_keys", None)
             if keys is None:
                 ref = reference_env(cls, size).unwrapped.model
-                keys = rig.reference_keys = ms.geom_keys(_model(family).env.model, ref)
+                keys = rig.reference_keys = ms.geom_keys(rig.model.env.model, ref)
             seg[np.asarray(indices)] = ms.segmentation(index, rig.scene.objid, keys)
             depth[np.asarray(indices)] = d
     return seg, depth
