@@ -550,8 +550,8 @@ RENDER_FAMILIES = [
 #: Families that keep their variation in the State: ``render(state)`` draws it, and ``variation=`` raises.
 STATE_VARIATION_FAMILIES = [
     pytest.param("PushT", {}, _every_leaf, marks=pytest.mark.family("pusht"), id="PushT"),
-    pytest.param("OGBCube", {}, _names, marks=pytest.mark.family("ogbench"), id="OGBCube"),
-    pytest.param("OGBScene", {}, _names, marks=pytest.mark.family("ogbench"), id="OGBScene"),
+    pytest.param("OGBCube", {}, _task_mode_leaves, marks=pytest.mark.family("ogbench"), id="OGBCube"),
+    pytest.param("OGBScene", {}, _task_mode_leaves, marks=pytest.mark.family("ogbench"), id="OGBScene"),
     pytest.param(
         "PyFlytRocketLanding",
         {"simulation_backend": "numba"},
