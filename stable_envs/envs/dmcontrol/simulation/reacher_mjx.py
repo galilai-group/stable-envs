@@ -97,15 +97,17 @@ class ReacherMJXAdapter(ReacherAdapter):
         self._load_state(super().get_state())
 
     def _observe(self, data):
-        delta = data.geom_xpos[..., self._target, :2] - data.geom_xpos[..., self._finger, :2]
-        return jnp.concatenate((data.qpos, delta, data.qvel), axis=-1), jnp.linalg.norm(delta, axis=-1) <= self._radius
+        """The observation, the sparse success and the finger's x and y."""
+        finger = data.geom_xpos[..., self._finger, :2]
+        delta = data.geom_xpos[..., self._target, :2] - finger
+        observation = jnp.concatenate((data.qpos, delta, data.qvel), axis=-1)
+        return observation, jnp.linalg.norm(delta, axis=-1) <= self._radius, finger
 
     def _step_one(self, model, data, action):
         data = mjx.step(model, data.replace(ctrl=action))
         # mjx.step leaves geom_xpos at the pre-integration pose.
         data = mjx.kinematics(model, data)
-        observation, success = self._observe(data)
-        return data, observation, success
+        return data, *self._observe(data)
 
     def _upload_model(self):
         models = [env.physics.model.ptr for env in self.envs]
@@ -188,12 +190,13 @@ class ReacherMJXAdapter(ReacherAdapter):
                 reset_mask = _from_torch(mask)
                 self._data = self._select(previous, self._data, reset_mask)
             before = self._data
-            self._data, observation, success = self._advance(self._model_values, self._data, action)
+            self._data, observation, success, finger = self._advance(self._model_values, self._data, action)
             if resetting.any():
                 mask = reset_mask
                 self._data = self._select(self._data, before, mask)
-                reset_observation, _ = self._observe(before)
+                reset_observation, _, reset_finger = self._observe(before)
                 observation = jnp.where(mask[:, None], reset_observation, observation)
+                finger = jnp.where(mask[:, None], reset_finger, finger)
                 success = success & ~mask
                 self._views["time"][torch.as_tensor(resetting, device=self.device)] = 0
                 self._views["lifecycle/step_count"][torch.as_tensor(resetting, device=self.device)] = -1
@@ -224,6 +227,7 @@ class ReacherMJXAdapter(ReacherAdapter):
                 "terminated": torch.zeros(self.num_envs, dtype=torch.bool, device=self.device),
                 "truncated": torch.zeros(self.num_envs, dtype=torch.bool, device=self.device),
                 "score": self._views["task/cumulative_reward"][:, 0] / 1000,
+                "info": {"finger_position": torch.from_dlpack(finger).to(torch.float64)},
             },
             [self.num_envs],
             device=self.device,

@@ -15,6 +15,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 
+import numpy as np
 import torch
 from tensordict import TensorDict
 
@@ -30,7 +31,7 @@ from ...env import Env
 from ...registry import register
 from ...spaces import Box, Dict, Discrete
 from . import render as roadster_render
-from .simulation.adapter import PHYSICS_LEAVES, RAIN_MAX, RENDER_FIELDS, TASKS, WIND_MAX
+from .simulation.adapter import PHYSICS_LEAVES, RAIN_MAX, RENDER_FIELDS, SEED_BITS, TASKS, WIND_MAX
 from .simulation.execution import make_roadster_adapter, roadster_backend
 
 #: The visual variation leaf that picks the cinematic look for a frame.
@@ -199,7 +200,8 @@ class RoadsterBase(Env):
 
         Each row's look comes from the ``rendering.cinematic`` leaf of the installed variation (or of ``style``,
         a compiled row). A ``variation`` mapping may override it and the drawn ``weather.rain`` /
-        ``weather.wind`` (as a mean wind along +x).
+        ``weather.wind``, with one value for all rows or one value for each row. The mean wind points in the
+        direction that the weather seed of the row draws, as at reset.
         """
         if supersample not in (None, 1):
             raise ValueError("Roadster renders without supersampling")
@@ -219,12 +221,13 @@ class RoadsterBase(Env):
         cinematic = self.resolve_style(style, looks, batch=n)[CINEMATIC].reshape(-1)[:n].cpu().numpy() > 0.5
         if variation:
             s = s.clone()
-            value = lambda leaf: float(torch.as_tensor(variation[leaf], dtype=torch.float32).reshape(-1)[0])
             if "weather.rain" in variation:
-                s[:, self._row_layout["rain"][0]] = value("weather.rain")
+                rain = self._leaf_rows(variation, "weather.rain", n)
+                s[:, self._row_layout["rain"][0]] = torch.from_numpy(rain).to(s)
             if "weather.wind" in variation:
                 off, _ = self._row_layout["wind_mean"]
-                s[:, off : off + 3] = torch.tensor([value("weather.wind"), 0.0, 0.0])
+                wind_mean = self._wind_means(s, self._leaf_rows(variation, "weather.wind", n))
+                s[:, off : off + 3] = torch.from_numpy(wind_mean).to(s)
         res = int(size or self.size)
         frames = torch.empty((n, res, res, 3), dtype=torch.uint8)
         for look, instances in (("wm", ~cinematic), ("cinematic", cinematic)):
@@ -236,6 +239,24 @@ class RoadsterBase(Env):
             return out
         frames = frames.to(self.device)
         return frames.view(*lead, res, res, 3) if lead else frames
+
+    @staticmethod
+    def _leaf_rows(variation, leaf, n) -> np.ndarray:
+        """The ``(n,)`` float64 values of a render ``variation`` leaf given for one row or for each of ``n`` rows."""
+        values = np.asarray(torch.as_tensor(variation[leaf]).cpu(), np.float64).reshape(-1)
+        if values.size not in (1, n):
+            raise ValueError(f"Roadster render variation {leaf!r} takes 1 or {n} values, not {values.size}")
+        return np.broadcast_to(values, (n,))
+
+    def _wind_means(self, rows, wind) -> np.ndarray:
+        """The ``(n, 3)`` mean wind of each render row for wind speeds ``wind``, as ``Weather.set`` draws it."""
+        layout = self._row_layout
+        seeds = rows[:, [layout["seed_hi"][0], layout["seed_lo"][0]]].round().to(torch.int64).cpu().tolist()
+        means = np.zeros((len(seeds), 3))
+        for i, (hi, lo) in enumerate(seeds):
+            ang = np.random.default_rng((hi << SEED_BITS) | lo).uniform(0, 2 * np.pi)
+            means[i] = float(wind[i]) * np.array([np.cos(ang), np.sin(ang), 0.0])
+        return means
 
     def _rows_from_fields(self, fields) -> torch.Tensor:
         """Pack ``{State key: (n, width) array}`` render-row fields into ``(n, state_dim)`` rows.

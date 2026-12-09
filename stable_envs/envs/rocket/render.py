@@ -59,14 +59,15 @@ def cpu_backend(backend):
     return "pybullet" if backend == "tiny" else backend
 
 
-def host_leaves(state, reads, batch):
+def host_leaves(state, reads):
     """Check the parts of the full State leaves in ``reads`` and return them on the host, with one transfer.
 
     It checks presence, shape, dtype and finiteness of the part a frame reads, and that colours lie in [0, 1].
-    The replay, history and RNG checks of a restore do not apply to a frame; ``set_state`` makes them.
+    The replay, history and RNG checks of a restore do not apply to a frame; ``set_state`` makes them. The State
+    can hold any nonempty batch of rows, such as some rows of a State of the environment.
     """
-    if not isinstance(state, TensorDict) or state.batch_size != torch.Size([batch]):
-        raise ValueError("Rocket full State requires batch [num_envs]")
+    if not isinstance(state, TensorDict) or len(state.batch_size) != 1 or state.batch_size[0] < 1:
+        raise ValueError("Rocket full State requires a nonempty batch [N]")
     parts = {}
     for key, (shape, sliced) in reads.items():
         value = state.get(key, None)

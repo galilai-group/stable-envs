@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import zlib
+from collections.abc import Mapping
 from functools import cached_property
 
 import numpy as np
@@ -9,6 +10,7 @@ from tensordict import TensorDict
 
 from ..._core.physics import state_key
 from ..._core.state_schema import StateSchema, get_field, schema_of, set_field
+from ..._core.style import StyleTensor
 from ..._execution.protocol import StepPipeline, host_step, step_pipeline
 from ...env import check_drawn_fields
 from ...spaces import Box, Dict
@@ -232,22 +234,31 @@ class DelegatedSemantics:
         return tuple((key, fields[key][0]) for key in keys)
 
     def _render_state_input(self, state, **kwargs):
-        """A State's own physics values draw the leaves that move pixels, unless the call names them."""
+        """Draw a State with its own physics values for the leaves that move pixels.
+
+        A ``variation`` dict that names such a leaf overrides the State's value for this call. Compiled variation
+        rows, as ``get_variation`` returns them, give the other leaves, and the State gives the physics leaves.
+        """
         state = self.get_state() if state is None else state
         leaves = [] if "style" in kwargs else sorted(self.FRAME_PHYSICS)
-        variation = dict(kwargs.pop("variation", None) or {}) if leaves else {}
-        drawn = [p for p in leaves if p not in variation]
+        variation = kwargs.pop("variation", None) if leaves else None
+        named, compiled = (dict(variation), None) if isinstance(variation, Mapping) else ({}, variation)
+        drawn = [p for p in leaves if p not in named]
         self._validate_render_state(state)
         if drawn:
             values = torch.cat([get_field(state, field_name(state_key(p))) for p in drawn], 1)
             values = values.to(device=self.device, dtype=torch.float32)
-            rows = self._style.values.shape[0]
-            current = torch.cat([self._style[p].reshape(rows, -1) for p in drawn], 1)
-            # The live style already draws a State this env produced; skip the per-call override.
-            if values.shape != current.shape or not torch.equal(values, current):
-                variation.update({p: values[:, i : i + 1] for i, p in enumerate(drawn)})
+            if compiled is None:
+                rows = self._style.values.shape[0]
+                current = torch.cat([self._style[p].reshape(rows, -1) for p in drawn], 1)
+                # The live style already draws a State this env produced; skip the per-call override.
+                if values.shape == current.shape and torch.equal(values, current):
+                    drawn = []
+            named.update({p: values[:, i : i + 1] for i, p in enumerate(drawn)})
         if leaves:
-            kwargs["variation"] = variation or None
+            kwargs["variation"] = named or None
+            if compiled is not None:
+                kwargs["style"] = compiled.values if isinstance(compiled, StyleTensor) else compiled
         return self._render_checked(self._pack_render_state(state), **kwargs)
 
     #: Every simulation backend seeds row ``i`` from its own seed.
@@ -265,9 +276,9 @@ class DelegatedSemantics:
     def _start_from(self, state, options):
         """Give the reset State the joint positions and velocities of ``options["qpos"]`` and ``options["qvel"]``.
 
-        As a dm_control caller that writes ``physics.data.qpos`` and ``qvel`` after the reset and calls
-        ``physics.forward()``, the episode then starts from these values; the time, the warm start and the task's
-        episode draws stay those of the reset. Each option is one row for every environment or one row per
+        As a dm_control caller that writes ``physics.data.qpos`` and ``qvel`` in ``physics.reset_context()`` after the
+        reset, the episode then starts from these values: the warm start, the time and the activations are zero, and
+        the task's episode draws stay those of the reset. Each option is one row for every environment or one row per
         environment.
         """
         if not {"qpos", "qvel"} <= options.keys():
@@ -287,6 +298,10 @@ class DelegatedSemantics:
                 np.array(np.broadcast_to(value, (self.B, width))), dtype=field.dtype, device=field.device
             )
             set_field(state, key, rows)
+        # reset_context resets the MuJoCo data before the caller writes the joint values.
+        for key in ("warmstart", "time", "activation"):
+            if key in self._resume_fields:
+                set_field(state, key, torch.zeros_like(get_field(state, key)))
         self._simulator.set_state(state)
         return self._simulator.get_state()
 
@@ -344,7 +359,8 @@ class DelegatedSemantics:
         dm_control's reset forwards them. The acceleration sensors (``touch``, ``imu`` and ``force_torque``) are
         those of that forward pass: after a step, dm_control gives the values of the start of the last physics
         substep, which the ``observation`` output of ``step`` has. The Reacher classes also give
-        ``finger_position``, the x and y of the finger geom, from which dm_control computes ``to_target``.
+        ``finger_position``, the x and y of the finger geom, from which dm_control computes ``to_target``; the step
+        gives it in ``info``.
         """
         self._check_open("source_info")
         self._validate_state(state)

@@ -17,6 +17,9 @@ from .simulation.adapter import PHYSICS, VISUAL_LEAVES
 from .simulation.execution import fetch_backend, make_fetch_adapter
 from .simulation.execution import make_fetch_adapter as FetchAdapter
 
+#: State fields of a compact render row, in column order: the poses, the goal and the mocap target.
+RENDER_FIELDS = ("qpos", "goal", "mocap/position", "mocap/quaternion")
+
 #: Render backend names; ``auto`` draws with MJWarp on CUDA and with ``numba``, or ``opengl`` without Numba, on CPU.
 RENDER_BACKENDS = ("auto", "numba", "opengl")
 
@@ -103,10 +106,14 @@ class FetchSemantics:
         self._reset_keys.add("table.color")
         self._registered_mass = self._simulator.object_mass
         self._colors_detached = False
-        self.state_dim = self._nq + 3  # Private renderer width, not full State width.
-        from .envs import GOAL_NAMES, OBJECT_JOINT, ROBOT_JOINTS
+        from .envs import GOAL_NAMES, MOCAP_NAMES, OBJECT_JOINT, ROBOT_JOINTS
 
-        self.state_names = (*ROBOT_JOINTS, *(OBJECT_JOINT if self._has_object else ()), *GOAL_NAMES)
+        self.state_names = (*ROBOT_JOINTS, *(OBJECT_JOINT if self._has_object else ()), *GOAL_NAMES, *MOCAP_NAMES)
+        self.state_dim = len(self.state_names)  # Private renderer width, not full State width.
+        widths = [math.prod(self._simulator.schema.slices[name].shape) for name in RENDER_FIELDS]
+        # Column of each drawn State field in a compact render row.
+        self._render_offsets = dict(zip(RENDER_FIELDS, np.cumsum([0, *widths[:-1]]).tolist()))
+        self._render_widths = dict(zip(RENDER_FIELDS, widths))
         Env.__init__(
             self,
             num_envs=num_envs,
@@ -166,7 +173,7 @@ class FetchSemantics:
             (
                 tuple(name.split("/")),
                 math.prod(where.shape),
-                0 if name == "qpos" else self._nq if name == "goal" else None,
+                self._render_offsets.get(name),
             )
             for name, where in self._schema.slices.items()
         )
@@ -176,17 +183,23 @@ class FetchSemantics:
 
     def _pack_render_state(self, state):
         if state.get(tuple(PHYSICS.split("/")), None) is None:
-            qpos, goal = get_field(state, "qpos"), get_field(state, "goal")
+            drawn = [get_field(state, name) for name in RENDER_FIELDS]
         else:
-            views = self._schema.views(state, ["qpos", "goal"])
-            qpos, goal = views["qpos"], views["goal"]
-        return torch.cat([qpos, goal], dim=-1).to(device=self.device, dtype=torch.float32)
+            views = self._schema.views(state, list(RENDER_FIELDS))
+            drawn = [views[name] for name in RENDER_FIELDS]
+        return torch.cat(drawn, dim=-1).to(device=self.device, dtype=torch.float32)
 
     def _unpack_render_state(self, rows):
         rows = torch.as_tensor(rows, device=self.device).reshape(-1, self.state_dim)
-        return TensorDict(
-            {"qpos": rows[:, : self._nq].clone(), "goal": rows[:, self._nq :].clone()}, [len(rows)], device=self.device
-        )
+        offsets = self._render_offsets
+        tree: dict = {}
+        for name in RENDER_FIELDS:
+            *path, leaf = name.split("/")
+            node = tree
+            for part in path:
+                node = node.setdefault(part, {})
+            node[leaf] = rows[:, offsets[name] : offsets[name] + self._render_widths[name]].clone()
+        return TensorDict(tree, [len(rows)], device=self.device)
 
     def _validate_state(self, state, *, batch=None):
         if not isinstance(state, TensorDict):
@@ -199,7 +212,7 @@ class FetchSemantics:
         if not isinstance(state, TensorDict) or len(state.batch_size) != 1:
             raise ValueError(f"Expected State batch [N], got {list(getattr(state, 'batch_size', []))}")
         self._schema.validate(state)
-        drawn = self._schema.views(state, ["qpos", "goal"])
+        drawn = self._schema.views(state, list(RENDER_FIELDS))
         if not bool(torch.stack([torch.isfinite(v).all() for v in drawn.values()]).all()):
             bad = next(name for name, v in drawn.items() if not torch.isfinite(v).all())
             raise ValueError(f"State field {bad} contains non-finite values")

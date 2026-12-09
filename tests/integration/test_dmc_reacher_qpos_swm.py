@@ -42,7 +42,7 @@ def test_qpos_match_task_matches_the_wrapper():
                     theirs = unfold(result["state"])
                     for key in theirs.keys(True, True):
                         assert torch.equal(ours[key][instance], theirs[key][0]), (t, instance, key)
-                    for key in ("reward", "terminated", "observation", "score"):
+                    for key in ("reward", "terminated", "observation", "score", ("info", "finger_position")):
                         assert torch.equal(out[key][instance], result[key][0]), (t, instance, key)
                 ends += out["terminated"].numpy()
         finally:

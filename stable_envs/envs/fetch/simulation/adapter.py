@@ -39,6 +39,8 @@ def fetch_schema(nq: int, nv: int, has_object: bool) -> StateSchema:
             Field("warmstart", (nv,), f64, PHYSICS),
             Field("controller/position", (3,), f64, PHYSICS),
             Field("controller/quaternion", (4,), f64, PHYSICS),
+            Field("mocap/position", (3,), f64, PHYSICS),
+            Field("mocap/quaternion", (4,), f64, PHYSICS),
             Field("task/initial_gripper_xpos", (3,), f64, TASK),
             Field("goal", (3,), f64, TASK),
             *(start if has_object else ()),
@@ -330,6 +332,8 @@ class FetchAdapter(SimulatorAdapter):
                 "warmstart": u.data.qacc_warmstart.copy(),
                 "controller/position": u.data.xpos[i].copy(),
                 "controller/quaternion": u.data.xquat[i].copy(),
+                "mocap/position": u.data.mocap_pos[0].copy(),
+                "mocap/quaternion": u.data.mocap_quat[0].copy(),
                 "goal": u.goal.copy(),
                 "task/initial_object_position": self._object_start[instance],
                 "task/initial_object_angle": self._object_angle[instance],
@@ -376,7 +380,9 @@ class FetchAdapter(SimulatorAdapter):
                 self._object_start[instance] = v["task/initial_object_position"][instance]
                 self._object_angle[instance] = v["task/initial_object_angle"][instance]
             self._camera[instance] = v["task/camera_angle_delta"][instance]
-            # Controller overwrites mocap and ctrl before every public step.
+            # Each step sets the mocap target again before it steps; the frames draw the restored target.
+            u.data.mocap_pos[0] = v["mocap/position"][instance]
+            u.data.mocap_quat[0] = v["mocap/quaternion"][instance]
             # Applied-force arrays remain zero under this registration's API.
             u.data.qfrc_applied[:] = 0
             u.data.xfrc_applied[:] = 0

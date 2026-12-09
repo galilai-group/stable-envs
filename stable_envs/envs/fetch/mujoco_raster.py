@@ -2,7 +2,7 @@
 
 The scene is the render model of the OpenGL backend with the translucent markers in their drawn groups: its
 geoms, materials, lights, skybox and camera, read by ``render.mujoco_scene`` (MuJoCo 3.11). Per frame, MuJoCo's
-kinematics gives the geom poses (with the mocap welds that ``reset_mocap2body_xpos`` follows), the free camera
+kinematics gives the geom poses (with the mocap markers at the mocap target of the row), the free camera
 gives the view, and the look leaves give the colours: ``floor.color``, ``table.color``, ``object.color``,
 ``arm.color``, ``goal.color``, ``rendering.transparent_arm``, ``light.diffuse`` (model lights) and ``sky.color``
 (a flat sky away from its default). ``render.mujoco_raster`` gives the segmentation and depth on CPU.
@@ -43,12 +43,6 @@ def _build(scene):
     c.scene = ms.pack(ms.extract(m, d, int(b.info["cam"])))
     index = {int(g): i for i, g in enumerate(c.scene.objid)}
     c.slot = lambda geoms: [index[int(g)] for g in geoms if int(g) >= 0 and int(g) in index]
-    c.welds = []
-    for e in range(m.neq):
-        if int(m.eq_type[e]) != int(mujoco.mjtEq.mjEQ_WELD):
-            continue
-        a, o = int(m.eq_obj1id[e]), int(m.eq_obj2id[e])
-        c.welds.append((int(m.body_mocapid[a]), o) if int(m.body_mocapid[a]) >= 0 else (int(m.body_mocapid[o]), a))
     c.sky_default = fetch.sky_color(m)
     c.light_diffuse = np.asarray(b.pristine["light_diffuse"], np.float64)
     return c
@@ -86,16 +80,9 @@ def frames(scene, rows, values):
     cams = np.empty((B, 12))
     with _LOCK:
         m, d = c.model, c.data
-        nq, goal = b.nq, info["goal_mocap"]
         for i in range(B):
-            d.qpos[:] = rows[i, :nq]
-            d.mocap_pos[goal] = rows[i, nq : nq + 3]
+            fetch._load_row(d, info, b.nq, rows[i])
             mujoco.mj_kinematics(m, d)
-            for mocap, body in c.welds:
-                d.mocap_pos[mocap] = d.xpos[body]
-                d.mocap_quat[mocap] = d.xquat[body]
-            if c.welds:
-                mujoco.mj_kinematics(m, d)
             gpos[i] = d.geom_xpos[p.objid]
             gmat[i] = d.geom_xmat[p.objid]
         cd = b.cam_defaults

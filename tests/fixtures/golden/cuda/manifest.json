@@ -696,9 +696,9 @@
     },
     "FetchPickAndPlace": {
       "file": "FetchPickAndPlace.npz",
-      "sha256": "3e065668111d91b90952404173e4643fe5cf7ab3f1baa13bbd343033342da964",
+      "sha256": "0ebf2da778d61979f53b0b0b368ef9396c6e95a7086878d46f1370128faffd24",
       "size": 480,
-      "bytes": 136854,
+      "bytes": 137075,
       "profile": {
         "device": "cuda",
         "versions": {
@@ -719,9 +719,9 @@
     },
     "FetchPickAndPlaceDense": {
       "file": "FetchPickAndPlaceDense.npz",
-      "sha256": "3e065668111d91b90952404173e4643fe5cf7ab3f1baa13bbd343033342da964",
+      "sha256": "0ebf2da778d61979f53b0b0b368ef9396c6e95a7086878d46f1370128faffd24",
       "size": 480,
-      "bytes": 136854,
+      "bytes": 137075,
       "profile": {
         "device": "cuda",
         "versions": {
@@ -742,9 +742,9 @@
     },
     "FetchPickAndPlaceDict": {
       "file": "FetchPickAndPlaceDict.npz",
-      "sha256": "3e065668111d91b90952404173e4643fe5cf7ab3f1baa13bbd343033342da964",
+      "sha256": "0ebf2da778d61979f53b0b0b368ef9396c6e95a7086878d46f1370128faffd24",
       "size": 480,
-      "bytes": 136854,
+      "bytes": 137075,
       "profile": {
         "device": "cuda",
         "versions": {
@@ -765,9 +765,9 @@
     },
     "FetchPush": {
       "file": "FetchPush.npz",
-      "sha256": "61bf74eeeb7bc8b536c74a049337e1162be49a9a68644a0b674acebd01b2c164",
+      "sha256": "85f9c287b074478d5652b68f4004d101867852d21b938a8c6e6fb20086666f87",
       "size": 480,
-      "bytes": 137789,
+      "bytes": 138015,
       "profile": {
         "device": "cuda",
         "versions": {
@@ -788,9 +788,9 @@
     },
     "FetchPushDense": {
       "file": "FetchPushDense.npz",
-      "sha256": "61bf74eeeb7bc8b536c74a049337e1162be49a9a68644a0b674acebd01b2c164",
+      "sha256": "85f9c287b074478d5652b68f4004d101867852d21b938a8c6e6fb20086666f87",
       "size": 480,
-      "bytes": 137789,
+      "bytes": 138015,
       "profile": {
         "device": "cuda",
         "versions": {
@@ -811,9 +811,9 @@
     },
     "FetchPushDict": {
       "file": "FetchPushDict.npz",
-      "sha256": "61bf74eeeb7bc8b536c74a049337e1162be49a9a68644a0b674acebd01b2c164",
+      "sha256": "85f9c287b074478d5652b68f4004d101867852d21b938a8c6e6fb20086666f87",
       "size": 480,
-      "bytes": 137789,
+      "bytes": 138015,
       "profile": {
         "device": "cuda",
         "versions": {
@@ -834,9 +834,9 @@
     },
     "FetchReach": {
       "file": "FetchReach.npz",
-      "sha256": "53c78a5337695c5a65542c1496c1a8c959f9a72e5dce5a8504b89ddde9baf157",
+      "sha256": "3cccacae2d4ec534ef67ef41d58c33b804bc6fc9a7a5b96588fd33a59d9bfe82",
       "size": 480,
-      "bytes": 137255,
+      "bytes": 137478,
       "profile": {
         "device": "cuda",
         "versions": {
@@ -857,9 +857,9 @@
     },
     "FetchReachDense": {
       "file": "FetchReachDense.npz",
-      "sha256": "53c78a5337695c5a65542c1496c1a8c959f9a72e5dce5a8504b89ddde9baf157",
+      "sha256": "3cccacae2d4ec534ef67ef41d58c33b804bc6fc9a7a5b96588fd33a59d9bfe82",
       "size": 480,
-      "bytes": 137255,
+      "bytes": 137478,
       "profile": {
         "device": "cuda",
         "versions": {
@@ -880,9 +880,9 @@
     },
     "FetchReachDict": {
       "file": "FetchReachDict.npz",
-      "sha256": "53c78a5337695c5a65542c1496c1a8c959f9a72e5dce5a8504b89ddde9baf157",
+      "sha256": "3cccacae2d4ec534ef67ef41d58c33b804bc6fc9a7a5b96588fd33a59d9bfe82",
       "size": 480,
-      "bytes": 137255,
+      "bytes": 137478,
       "profile": {
         "device": "cuda",
         "versions": {
@@ -903,9 +903,9 @@
     },
     "FetchSlide": {
       "file": "FetchSlide.npz",
-      "sha256": "e608b1ab995a897a51eb4d32f71d7d880b4c328a1bbfb5287dbe161c625a043c",
+      "sha256": "65dc24913e7ac91ea99dfb1760c46ec9a318b56f7c938bc09b675b85ec573a1f",
       "size": 480,
-      "bytes": 124051,
+      "bytes": 124285,
       "profile": {
         "device": "cuda",
         "versions": {
@@ -926,9 +926,9 @@
     },
     "FetchSlideDense": {
       "file": "FetchSlideDense.npz",
-      "sha256": "e608b1ab995a897a51eb4d32f71d7d880b4c328a1bbfb5287dbe161c625a043c",
+      "sha256": "65dc24913e7ac91ea99dfb1760c46ec9a318b56f7c938bc09b675b85ec573a1f",
       "size": 480,
-      "bytes": 124051,
+      "bytes": 124285,
       "profile": {
         "device": "cuda",
         "versions": {
@@ -949,9 +949,9 @@
     },
     "FetchSlideDict": {
       "file": "FetchSlideDict.npz",
-      "sha256": "e608b1ab995a897a51eb4d32f71d7d880b4c328a1bbfb5287dbe161c625a043c",
+      "sha256": "65dc24913e7ac91ea99dfb1760c46ec9a318b56f7c938bc09b675b85ec573a1f",
       "size": 480,
-      "bytes": 124051,
+      "bytes": 124285,
       "profile": {
         "device": "cuda",
         "versions": {

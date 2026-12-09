@@ -64,6 +64,9 @@ def test_matches_native_dynamics_and_independent_implicit_resets(pair):
             get_field(actual["state"], "qvel"), get_field(expected["state"], "qvel"), rtol=0, atol=3e-5
         )
         torch.testing.assert_close(actual["observation"], expected["observation"], rtol=0, atol=3e-5)
+        torch.testing.assert_close(
+            actual["info", "finger_position"], expected["info", "finger_position"], rtol=0, atol=3e-5
+        )
         for key in ("reward", "score", "terminated", "truncated"):
             assert torch.equal(actual[key], expected[key])
         for key in ("rng", "lifecycle", "time", ("task", "target_pos")):

@@ -509,6 +509,8 @@ class FetchBatchAdapter(FetchInstances):
                 "warmstart": self._qacc_warmstart,
                 "controller/position": self._grip_pos,
                 "controller/quaternion": self._grip_quat,
+                "mocap/position": self._mocap_pos[:, self.task.welds[0][0]],
+                "mocap/quaternion": self._mocap_quat[:, self.task.welds[0][0]],
                 "goal": self._goal,
                 **self._draws(),
                 "lifecycle/elapsed_steps": self._elapsed[:, None],
@@ -550,6 +552,9 @@ class FetchBatchAdapter(FetchInstances):
         self._time[:] = v["time"][:, 0]
         self._anchor[:] = v["task/initial_gripper_xpos"]
         self._restore_draws(v)
+        mocap = self.task.welds[0][0]
+        self._mocap_pos[:, mocap] = v["mocap/position"]
+        self._mocap_quat[:, mocap] = v["mocap/quaternion"]
         self._qfrc[:] = 0
         self._xfrc[:] = 0
         self.b.forward()
