@@ -95,7 +95,6 @@ tests = [
   "test_envs_classic_nav.py",
   "test_variation_navigation.py",
   "test_navigation_source_pixels.py",
-  "test_benchmark_swm_scripts.py",
 ]
 requires = ["jax", "matplotlib"]
 capabilities = ["swm"]

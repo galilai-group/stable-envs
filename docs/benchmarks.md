@@ -19,7 +19,7 @@ NUMBA_NUM_THREADS=N OMP_NUM_THREADS=N MKL_NUM_THREADS=N python -m benchmarks.ren
 
 ## DM Control ray casting
 
-The [ray caster](contributing/renderers.md#ray-casting-and-cpu3d) draws DM Control frames from saved states on CPU and CUDA. To compare it with the upstream renderer, give both the same states, output destination and device class, and leave the rollout, state loading, restoring and render-state preparation out of the timing. The [comparison with stable-worldmodel](#comparison-with-stable-worldmodel) does this and also writes the frame MSE.
+The [ray caster](contributing/renderers.md#ray-casting-and-cpu3d) draws DM Control frames from saved states on CPU and CUDA. To compare it with the upstream renderer, give both the same states, output destination and device class, and leave the rollout, state loading, restoring and render-state preparation out of the timing. The scripts on the [`paper-benchmarks`](#paper-measurements) branch do this and also write the frame MSE.
 
 ## DM Control physics
 
@@ -49,17 +49,9 @@ Neither harness imports stable-worldmodel. [benchmarks/README.md](https://github
 - The upstream renderers run in one process and have no batched entry point.
 - Use the class's native supersampling. Forcing `1` on a class that declares `2` measures a cheaper picture than `snv.make(name)` returns.
 
-## Comparison with stable-worldmodel
+## Paper measurements
 
-`benchmarks/speed.py`, `benchmarks/render_mse.py` and `benchmarks/rollout_parity.py` compare stable-envs with stable-worldmodel at commit `21446f1`. They have these measurements:
-
-- speed: steps, steps with a frame after each step, and frames of stored States, at each batch size, with stable-envs and stable-worldmodel on the same CPU cores in the same run.
-- render MSE: the frame MSE on the 0-255 scale between the two renderers, for the same States, at the frame size and default appearance of stable-worldmodel.
-- rollout parity: the state error after each of the same actions, from the same seeded reset, and from the state of a stable-worldmodel rollout loaded into stable-envs.
-
-[benchmarks/README.md](https://github.com/galilai-group/stable-envs/blob/main/benchmarks/README.md#comparison-with-stable-worldmodel) gives the commands, the timing method and the output columns.
-
-`benchmarks/online_ladder.py` and `benchmarks/offline_sweep.py` measured the speedup tables of the paper. `examples/lewm/throughput.py` measured the LeWM training speed and GPU use. [benchmarks/README.md](https://github.com/galilai-group/stable-envs/blob/main/benchmarks/README.md#paper-measurements) gives the commands for each table.
+The scripts that compare stable-envs with stable-worldmodel and measured the tables of the paper are on the [`paper-benchmarks`](https://github.com/galilai-group/stable-envs/tree/paper-benchmarks/benchmarks) branch. The `paper-v1` tag is the version that measured the paper.
 
 ## Reproduce
 
