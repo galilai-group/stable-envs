@@ -100,6 +100,10 @@ Quentin Le Lidec, Randall Balestriero and contributors. It is MIT-licensed
 | `stable_envs/envs/pusht/draw.py` | `stable_worldmodel/envs/utils.py` (drawing subset) |
 | `stable_envs/envs/rocket/simulation/task.py` | `stable_worldmodel/envs/rocket_landing/pyflyt_rocketlanding.py` |
 
+These environments also follow the behaviour of stable-worldmodel at the same commit: the TwoRoom,
+Piecewise and SimplePointMaze tasks, the DM Control goal tasks, the reset variation draws of Fetch and
+OGBench, and the Craftax key handling and frame scaling.
+
 The adapted code has no runtime import of stable-worldmodel. Physics stays in the
 external dependencies under their own licenses: Pymunk/Munk2D (MIT) for PushT, and
 PyFlyt (MIT) with PyBullet (zlib) for Rocket. No native physics code is copied here.

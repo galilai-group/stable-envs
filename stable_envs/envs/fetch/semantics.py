@@ -230,8 +230,8 @@ class FetchSemantics:
         explicit = options.get("variation_values", {})
         if (set(sampled) | set(explicit)) - self._reset_keys:
             raise ValueError("Unsupported Fetch reset Variation")
-        # Variation reset uses its own Gymnasium space tree and reseeds even
-        # for seed=None, as SWM does. It never consumes simulator PCG64.
+        # Variation reset uses its own Gymnasium space tree and reseeds even for seed=None, as
+        # stable-worldmodel's Fetch wrapper does. It never consumes simulator PCG64.
         leaves = _source_sampling_tree(self._has_object)
         values = []
         for instance in range(self.B):

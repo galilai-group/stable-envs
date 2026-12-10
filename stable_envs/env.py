@@ -1186,7 +1186,7 @@ class Env:
         return {path: self._sample_variation_leaf(path, seed) for path in paths}
 
     def draw_reset_values(self, seed=None, options: Mapping | None = None) -> dict[str, np.ndarray]:
-        """Resolve stable-worldmodel-style reset options into ``{path: (num_envs, ...)}`` arrays.
+        """Resolve the ``variation`` and ``variation_values`` reset options into ``{path: (num_envs, ...)}`` arrays.
 
         Every ``reset`` calls this. Leaves the options don't name return to their defaults (the
         registered values, or the last ``set_variation``); named leaves are sampled or set for this episode.
