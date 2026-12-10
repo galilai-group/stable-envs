@@ -27,7 +27,9 @@ MODEL_VALUES = (
     "target.opacity",
 )
 
-CUBE_SAMPLES = ("cube.start_position", "cube.start_yaw", "cube.goal_position", "cube.goal_yaw")
+#: The cube start and target poses that OGBench's data-collection reset draws from ``np_random``.
+CUBE_POSE = ("cube.start_position", "cube.start_yaw", "cube.goal_position", "cube.goal_yaw")
+CUBE_GOAL = ("cube.goal_position", "cube.goal_yaw")
 ARM_START = "agent.ee_start_position"
 
 #: OGBench's data-collection target tasks; the State keeps the index of ``_target_task``.
@@ -317,10 +319,17 @@ class Compatibility:
 
     ``config`` holds OGBench's constructor arguments (see ``SOURCE_DEFAULTS``). OGBench builds the object in task
     mode, so that its tasks exist; ``mode="data_collection"`` makes each reset one of OGBench's data-collection mode.
+
+    In data-collection mode, each ``CUBE_POSE`` leaf that the reset options name, or whose anchor is not the
+    registered default, replaces OGBench's draw of that value; the other values come from ``np_random``, as in
+    OGBench. In task mode the task sets the cube start and goal: the reset options cannot name these leaves, and
+    the reset does not read the anchors that ``set_variation`` sets.
+    Cube's reset without the ``variation`` option draws the leaves that are not set, and these draws place nothing.
     """
 
     _pool = None
     _shared = None
+    _placed = frozenset()
 
     def __init__(self, *, seed=0, reward_task_id=None, pool=None, config=None):
         if version("ogbench") != "1.2.1":
@@ -356,6 +365,7 @@ class Compatibility:
         gym.Env.reset(self, seed=self._construction_seed)
         self.variation_space = variation_tree(self)
         self.variation_space.seed(0)
+        self._pose_defaults = {k: self.variation_space._walk(k).init_value.copy() for k in CUBE_POSE}
         self.action_space  # Own the genuine Box before any checker/property-triggered reset.
         self.supported_variations = set(self.variation_space.names())
         self._camera_basis = None
@@ -432,7 +442,7 @@ class Compatibility:
             self._action_box.seed(self._action_seed)
         return self._action_box
 
-    def validate_options(self, options):
+    def validate_options(self, options, configuring=False):
         if options is not None and not isinstance(options, dict):
             raise TypeError("Reset options must be a dictionary")
         options = copy.deepcopy(options or {})
@@ -443,7 +453,7 @@ class Compatibility:
         if "task_info" in options:
             self.validate_task(options["task_info"])
         self._validate_source_state(options)
-        selected = options.get("variation", CUBE_SAMPLES if self.family == "Cube" else ())
+        selected = options.get("variation", CUBE_POSE if self.family == "Cube" else ())
         if not isinstance(selected, (list, tuple)) or any(k not in self.supported_variations for k in selected):
             raise ValueError("Unsupported registered Variation sample")
         values = options.get("variation_values", {})
@@ -454,7 +464,28 @@ class Compatibility:
             value = np.asarray(value, dtype=np.float64)
             if value.shape != node.shape or not np.isfinite(value).all() or not node.contains(value):
                 raise ValueError(f"Invalid Variation {key}")
+        if not configuring:
+            self._check_cube_pose(options.get("variation", ()), values)
         return options
+
+    def _check_cube_pose(self, selected, values):
+        """Refuse a cube pose leaf in task-mode reset options, where the task sets the cube start and goal.
+
+        ``set_variation`` takes these leaves in both modes; a task-mode reset does not read them.
+        """
+        if self._reset_mode == "data_collection":
+            return
+        named = [key for key in CUBE_POSE if key in selected]
+        named += [
+            key
+            for key in CUBE_POSE
+            if key in values and not np.array_equal(np.asarray(values[key], np.float64), self._pose_defaults[key])
+        ]
+        if named:
+            raise ValueError(
+                f"{sorted(set(named))} place the cube only with mode='data_collection', where OGBench draws the cube "
+                "start and target. In task mode the task sets them: use the reset options task_info or qpos"
+            )
 
     def _validate_source_state(self, options):
         """Check the ``qpos``, ``qvel`` and Scene ``button_states`` options, the arguments of OGBench's ``set_state``."""
@@ -628,10 +659,15 @@ class Compatibility:
         tree = self.variation_space
         tree.seed(int(self.variation_parent.integers(0, 2**63, dtype=np.int64)))
         tree.reset()
-        selected = set(options.get("variation", CUBE_SAMPLES if self.family == "Cube" else ()))
         default = np.mean(self._arm_sampling_bounds, axis=0)
-        named = selected | set(options.get("variation_values", {}))
+        named = set(options.get("variation", ())) | set(options.get("variation_values", {}))
         self._arm_pinned = ARM_START in named or not np.array_equal(tree._walk(ARM_START).init_value, default)
+        anchored = {k for k in CUBE_POSE if not np.array_equal(tree._walk(k).init_value, self._pose_defaults[k])}
+        self._placed = frozenset(k for k in CUBE_POSE if collecting and (k in named or k in anchored))
+        # Cube's reset without the variation option draws the cube pose leaves that set_variation did not set; such
+        # draws do not place the cube.
+        unset = tuple(k for k in CUBE_POSE if k not in anchored) if self.family == "Cube" else ()
+        selected = set(options.get("variation", unset))
         # stable-worldmodel visits requested leaves in the tree's sorted order, not request order.
         tree.update([name for name in tree.names() if name in selected])
         explicit_size = options.get("variation_values", {}).get("cube.size")
@@ -711,7 +747,11 @@ class Compatibility:
             self._prev_qpos = self.data.qpos.copy()
             self._prev_qvel = self.data.qvel.copy()
         self._observed_scene = None
+        placing = self._mode == "data_collection" and self._placed
+        targets = self._other_targets() if placing and self.family == "Scene" else None
         result = super().initialize_episode()
+        if placing:
+            self._place_cube(targets)
         if self._mode == "data_collection":
             # OGBench's data-collection mode takes no goal observation. The State keeps zeros and the start scene.
             self.goal_scene = self.scene_now()
@@ -724,6 +764,53 @@ class Compatibility:
             raise RuntimeError("OGBench task mode computed no goal observation")
         self.goal_scene = self._observed_scene
         return result
+
+    def _other_targets(self):
+        """Scene's button, drawer and window targets, which a draw of another target task can change."""
+        sites = [
+            self.model.site(name).pos.copy() for name in ("drawer_handle_center_target", "window_handle_center_target")
+        ]
+        return (
+            self._target_button,
+            np.array(self._target_button_states).copy(),
+            self._target_drawer_pos,
+            self._target_window_pos,
+            sites,
+        )
+
+    def _place_cube(self, targets):
+        """Put the cube start and target at the placed ``CUBE_POSE`` leaves, after OGBench's data-collection draws.
+
+        A target leaf that is not placed keeps OGBench's draw when OGBench drew a cube target on the table. When
+        Scene's draw gave another target (a button, the drawer, the window, or the cube in the drawer), the target
+        becomes the cube, both target values come from the leaves, and the other targets stay as before the draw.
+        Then ``pre_step``, ``mj_forward`` and ``post_step`` run again, as at the end of OGBench's reset.
+        """
+        cube = self.variation_space["cube"]
+        joint = self._data.joint("object_joint_0")
+        if "cube.start_position" in self._placed:
+            joint.qpos[:3] = (*cube["start_position"].value[0], 0.02)
+        if "cube.start_yaw" in self._placed:
+            joint.qpos[3:] = lie.SO3.from_z_radians(float(cube["start_yaw"].value[0])).wxyz.tolist()
+        goal = set(CUBE_GOAL) & self._placed
+        if goal:
+            mocap = self._cube_target_mocap_ids[0]
+            drawn = self._target_task == "cube" and self._data.mocap_pos[mocap][2] == 0.02
+            if self.family == "Scene" and self._target_task != "cube":
+                button, button_states, drawer, window, sites = targets
+                self._target_button, self._target_button_states = button, button_states
+                self._target_drawer_pos, self._target_window_pos = drawer, window
+                for name, pos in zip(("drawer_handle_center_target", "window_handle_center_target"), sites):
+                    self.model.site(name).pos[:] = pos
+                self._target_task, self._target_block = "cube", 0
+            if "cube.goal_position" in goal or not drawn:
+                self._data.mocap_pos[mocap] = (*cube["goal_position"].value[0], 0.02)
+            if "cube.goal_yaw" in goal or not drawn:
+                self._data.mocap_quat[mocap] = lie.SO3.from_z_radians(float(cube["goal_yaw"].value[0])).wxyz.tolist()
+        self.pre_step()
+        mujoco.mj_forward(self._model, self._data)
+        self.post_step()
+        self._success = False
 
     def compute_observation(self):
         self._observed_scene = self.scene_now()

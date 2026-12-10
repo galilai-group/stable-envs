@@ -277,6 +277,13 @@ def _sample_paths(env):
     return sorted(env.reset_sample_paths)
 
 
+def _task_mode_leaves(env):
+    """Cube/Scene leaves a task-mode reset can draw: the task sets the cube start and goal poses."""
+    from stable_envs.envs.ogbench.simulation.compatibility import CUBE_POSE
+
+    return [name for name in env.variation_space.names() if name not in CUBE_POSE]
+
+
 #: Families whose partial resets the test with every variation leaf drawn covers, and the ``variation`` reset
 #: option that draws every leaf that the family's reset can draw.
 VARIED_FAMILIES = [
@@ -293,11 +300,21 @@ VARIED_FAMILIES = [
     pytest.param(
         "AntMazeMediumNavigate", {}, _sample_paths, marks=pytest.mark.family("ogbench"), id="AntMazeMediumNavigate"
     ),
+    pytest.param("OGBCube", {}, _task_mode_leaves, marks=pytest.mark.family("ogbench"), id="OGBCube"),
+    pytest.param("OGBScene", {}, _task_mode_leaves, marks=pytest.mark.family("ogbench"), id="OGBScene"),
     pytest.param(
-        "OGBCube", {}, lambda env: env.variation_space.names(), marks=pytest.mark.family("ogbench"), id="OGBCube"
+        "OGBCube",
+        {"mode": "data_collection"},
+        lambda env: env.variation_space.names(),
+        marks=pytest.mark.family("ogbench"),
+        id="OGBCube-data-collection",
     ),
     pytest.param(
-        "OGBScene", {}, lambda env: env.variation_space.names(), marks=pytest.mark.family("ogbench"), id="OGBScene"
+        "OGBScene",
+        {"mode": "data_collection"},
+        lambda env: env.variation_space.names(),
+        marks=pytest.mark.family("ogbench"),
+        id="OGBScene-data-collection",
     ),
     pytest.param(
         "PyFlytRocketLanding",
@@ -533,8 +550,8 @@ RENDER_FAMILIES = [
 #: Families that keep their variation in the State: ``render(state)`` draws it, and ``variation=`` raises.
 STATE_VARIATION_FAMILIES = [
     pytest.param("PushT", {}, _every_leaf, marks=pytest.mark.family("pusht"), id="PushT"),
-    pytest.param("OGBCube", {}, _names, marks=pytest.mark.family("ogbench"), id="OGBCube"),
-    pytest.param("OGBScene", {}, _names, marks=pytest.mark.family("ogbench"), id="OGBScene"),
+    pytest.param("OGBCube", {}, _task_mode_leaves, marks=pytest.mark.family("ogbench"), id="OGBCube"),
+    pytest.param("OGBScene", {}, _task_mode_leaves, marks=pytest.mark.family("ogbench"), id="OGBScene"),
     pytest.param(
         "PyFlytRocketLanding",
         {"simulation_backend": "numba"},

@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pytest
 import torch
 
 from stable_envs import get_field, tuning
@@ -20,7 +21,7 @@ from stable_envs.envs.ogbench import OGBCube, OGBScene
 from stable_envs.envs.ogbench.simulation.compatibility import (
     COMPILED,
     COMPILED_FIELDS,
-    CUBE_SAMPLES,
+    CUBE_POSE,
     CompatibleCube,
     CompatibleScene,
 )
@@ -120,7 +121,12 @@ def reset_options_gate(family, seed=31) -> dict:
     """Sampled and explicit per-environment leaves through reset options."""
     oracle = load_oracle()
     evidence = {"family": family, "seed": seed, "instances": NUM_ENVS, "steps": STEPS}
-    sampled = [*CUBE_SAMPLES, "cube.size", "cube.color", "light.intensity", "camera.angle_delta", "floor.color"]
+    # Task mode refuses the cube pose leaves; tests/unit/test_ogb_cube_pose.py covers them in data-collection mode.
+    with _make(family, seed) as env:
+        for path in CUBE_POSE:
+            with pytest.raises(ValueError, match="data_collection"):
+                env.reset(seed=seed, options={"task_id": 2, "variation": [path]})
+    sampled = ["cube.size", "cube.color", "light.intensity", "camera.angle_delta", "floor.color"]
     if family == "Scene":
         sampled.append("lock_color")
     state = _case(family, seed, {"task_id": 2, "variation": sampled}, oracle)
@@ -130,10 +136,6 @@ def reset_options_gate(family, seed=31) -> dict:
     evidence["sampled"] = sorted(sampled)
 
     explicit = {
-        "cube.start_position": np.array([[[0.32, -0.05]], [[0.4, 0.1]], [[0.44, 0.17]]]),
-        "cube.start_yaw": np.array([[0.3], [2.0], [5.5]]),
-        "cube.goal_position": np.array([[0.35, 0.0]]),
-        "cube.goal_yaw": np.array([[1.0], [0.0], [6.0]]),
         "cube.size": np.array([[0.012], [0.02], [0.029]]),
         "light.intensity": np.array([[0.1], [0.55], [1.0]]),
         "camera.angle_delta": np.array([[[1.0, -2.0]], [[0.0, 0.0]], [[-4.5, 3.0]]]),

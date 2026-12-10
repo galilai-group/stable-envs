@@ -223,9 +223,9 @@ def test_variation_anchors_model_restore_and_rejections(family):
 def test_variation_values_take_one_row_per_environment(family):
     with CLASSES[family](num_envs=2, seed=3) as env:
         sizes = np.array([[0.012], [0.028]])
-        state = env.reset(3, {"variation_values": {"cube.size": sizes, "cube.goal_yaw": np.array([0.5])}})
+        state = env.reset(3, {"variation_values": {"cube.size": sizes, "light.intensity": np.array([0.5])}})
         assert np.array_equal(get_field(state, "model/compiled/cube/size").numpy(), sizes)
-        assert (get_field(state, "variation/current/cube/goal_yaw") == 0.5).all()
+        assert (get_field(state, "variation/current/light/intensity") == 0.5).all()
         with pytest.raises(ValueError):
             env.reset(3, {"variation_values": {"cube.size": np.array([[0.012], [0.02], [0.028]])}})
         assert_same_state(state, env.get_state())

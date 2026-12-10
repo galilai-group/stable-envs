@@ -52,6 +52,8 @@ A reset draws the task from NumPy's legacy global RNG, as OGBench does, and each
 
 The reset option `task_info` gives the start and the goal cells, as OGBench's option of that name: `options={"task_info": {"init_ij": (1, 1), "goal_ij": (6, 6)}}` gives these cells to every environment. The cells can also be `(num_envs, 2)` arrays, or the option can be a list with one mapping for each environment. The reset adds OGBench's noise to the cells, and `task.id` is 0. When the options have both `task_id` and `task_info`, `task_id` selects the task, as in OGBench.
 
+The reset options `qpos` and `qvel` start the body from a stored OGBench state. Give the two options together: one row for all environments, or a `(num_envs, n)` array with one row for each environment. `n` is the number of joint positions (2 for the point, 15 for the ant, 28 for the humanoid) for `qpos`, and the number of joint velocities (2, 14 and 27) for `qvel`. The reset draws its task and goal first. Then it writes the values and runs `mj_forward`, as OGBench's `set_state(qpos, qvel)` after `reset`. `output.prev_qpos` and `output.prev_qvel` hold the written values.
+
 The maze classes take one seed for each row (`row_seeds`): `reset(seed=[5, 9, 11])` resets each environment with its own seed, which seeds both the environment's generator and its copy of NumPy's legacy RNG. A row seed is in `[0, 2**32)`, because NumPy's legacy RNG takes 32-bit seeds. An int seed `s` gives row `i` the seed `s + i`, as before.
 
 ### Maze physics
@@ -160,6 +162,12 @@ The variation leaf `agent.opacity` sets the opacity of the arm. At the default v
 The maze [variation leaves](../tutorials/variation.md) set the colors of the body, the walls and the floor, the camera, the light and the body's `agent.scale`. Cube and Scene vary colors, the opacity of the arm and of the goal cube, the camera, the light, the cube size and the start and goal poses of the cube.
 
 In Cube and Scene, the arm starts at the position OGBench samples. It starts at the [variation](../terms.md#variation) leaf `agent.ee_start_position` only when the reset options name this leaf, or when `set_variation` sets it to a non-default value.
+
+The leaves `cube.start_position`, `cube.start_yaw`, `cube.goal_position` and `cube.goal_yaw` are the cube start pose and the cube target pose of a reset in `mode="data_collection"`. Their ranges are the OGBench sampling ranges. A leaf applies only when the reset options name it (in `variation` or `variation_values`), or when `set_variation` sets it to a non-default value. Then the reset puts the cube or the target at the value of the leaf. Each value that no leaf sets comes from the OGBench draw of the environment's `np_random`, so a reset that names no leaf is the OGBench reset. In Scene, when the OGBench draw gives another target (a button, the drawer, the window or the cube in the drawer), a target leaf changes the target to the cube. Then both target values come from the leaves, and the button, drawer and window targets stay as they were before the draw.
+
+In `mode="task"`, the task sets the cube start and goal. A reset that names one of these leaves in `variation`, or that gives a value that is not the default in `variation_values`, raises `ValueError`. `set_variation` keeps such values in the variation, but a task-mode reset does not use them. To set the start and goal in task mode, use the reset options `task_info` or `qpos`.
+
+A Cube reset without the `variation` option draws the cube pose leaves that `set_variation` did not set, in both modes. These drawn values do not move the cube or the target. The state holds the cube pose in `physics/qpos` and the target pose in `physics/mocap_pos` and `physics/mocap_quat`.
 
 ## Classes
 
@@ -303,6 +311,7 @@ The scene has a cube, a drawer, a window and two button locks. The agent changes
 - `task_id`: an OGBench task from 1 to 5, one for the batch or one for each row.
 - `task_info`: an OGBench task dictionary, one for the batch, a list with one for each row, or one dictionary whose arrays have a leading batch axis. Success is the OGBench success: a cube is at its goal when its position is at most 0.04 from the goal position.
 - `qpos` and `qvel`, and for Scene `button_states`: a stored OGBench state, one for the batch or one row for each row. The reset draws its task and goal, then runs the OGBench `set_state`, `pre_step`, `mj_forward` and `post_step`. Success is False after the reset.
+- `variation` and `variation_values` with the cube pose leaves, in `mode="data_collection"` only: see [Variation](#variation).
 
 `reset(seed=...)` also takes one seed for each row. `source_info(state)` has the key `observation`, the state vector of the OGBench `compute_observation` with `ob_type="states"`.
 
