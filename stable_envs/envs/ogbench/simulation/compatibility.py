@@ -61,11 +61,11 @@ COMPILED_FIELDS = (
 )
 # OGBench pixel tasks hide the goal cube (visualize_info=False).
 TARGET_ALPHA = 0.0
-# The goal cube alpha of OGBench's visualize_info=True, the swm OGBCube-v0 default; target.opacity 1 draws it.
+# The goal cube alpha of OGBench's visualize_info=True, the stable-worldmodel OGBCube-v0 default; target.opacity 1 draws it.
 VISIBLE_TARGET_ALPHA = 0.2
 # Material alphas OGBench's pixel tasks apply (ob_type="pixels", pixel_transparent_arm=True). The
 # agent.opacity leaf moves each alpha linearly from this value (0) to 1, the opaque arm of OGBench's
-# state tasks and of swm's OGBCube-v0 (1).
+# state tasks and of stable-worldmodel's OGBCube-v0 (1).
 PIXEL_ALPHAS = {
     "ur5e/robotiq/metal": 0.1,
     "ur5e/robotiq/silicone": 0.1,
