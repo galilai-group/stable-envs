@@ -146,7 +146,18 @@ jobs:
           CI: "1"
           SE_SHARD: ${{ matrix.shard }}
           SE_NIGHTLY: ${{ needs.plan.outputs.tier == 'nightly' && '1' || '' }}
-        run: uvx nox -s "test(${{ matrix.profile }})" -- -q --junitxml=junit-${{ matrix.profile }}.xml --record-durations=durations-${{ matrix.profile }}.json
+        # A memory line every 30 s stays in the log when the runner runs out of memory and stops.
+        run: |
+          ( while sleep 30; do
+              awk '/MemTotal/ {t=$2} /MemAvailable/ {a=$2} END {printf "memory: %d of %d MiB used", (t-a)/1024, t/1024}' /proc/meminfo
+              ps -eo rss=,comm= --sort=-rss | awk 'NR==1 {printf ", largest %s %d MiB\n", $2, $1/1024}'
+            done ) &
+          monitor=$!
+          set +e
+          uvx nox -s "test(${{ matrix.profile }})" -- -q --junitxml=junit-${{ matrix.profile }}.xml --record-durations=durations-${{ matrix.profile }}.json
+          status=$?
+          kill $monitor
+          exit $status
       - uses: actions/upload-artifact@v4
         if: always()
         with:

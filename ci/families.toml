@@ -135,7 +135,8 @@ tests = [
 requires = ["dm-control", "mujoco>=3.17,<3.18"]
 capabilities = ["gl", "swm"]
 linux_env = { MUJOCO_GL = "osmesa", PYOPENGL_PLATFORM = "osmesa" }
-shards = { pr = 3, nightly = 4 }
+# Fewer tests per shard keep the envs each xdist worker caches within a 16 GB runner.
+shards = { pr = 4, nightly = 6 }
 env_affinity = true
 
 [family.fetch]
@@ -173,7 +174,8 @@ swm_with = ["pymunk", "shapely"]
 # don't fit a 16 GB runner next to four test workers, so the profile resets in-process; the
 # test_ogbench_manipulation_process and test_ogb_process_equivalence tests build the worker path directly.
 linux_env = { MUJOCO_GL = "osmesa", PYOPENGL_PLATFORM = "osmesa", STABLE_ENVS_WORKER_MIN_ENVS = "64" }
-shards = { pr = 6, nightly = 6 }
+# Fewer tests per shard keep the envs each xdist worker caches within a 16 GB runner.
+shards = { pr = 8, nightly = 8 }
 env_affinity = true
 
 [family.mshuman]
