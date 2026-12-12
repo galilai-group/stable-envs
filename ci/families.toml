@@ -15,6 +15,7 @@
 #   shards           CI jobs the profile's tests are split into, per tier: { pr = N, nightly = M }; default 1.
 #                    Sized from ci/durations.json so a pull-request job stays near 10 minutes on a
 #                    4-vCPU runner and a nightly one near 30
+#   workers          pytest-xdist workers of the profile run (SE_WORKERS overrides); default "auto", one per CPU
 #   env_affinity     true runs the tests with --env-affinity (tests/_runner/shard.py): the tests of one
 #                    env share an xdist worker, so each worker caches its own envs rather than all of them
 
@@ -135,7 +136,9 @@ tests = [
 requires = ["dm-control", "mujoco>=3.17,<3.18"]
 capabilities = ["gl", "swm"]
 linux_env = { MUJOCO_GL = "osmesa", PYOPENGL_PLATFORM = "osmesa" }
-shards = { pr = 3, nightly = 4 }
+# A DMC test worker grows to about 5-6 GB: four filled a 16 GB runner (peak 15.3 GB), two peak at 13.3 GB.
+shards = { pr = 4, nightly = 6 }
+workers = 2
 env_affinity = true
 
 [family.fetch]
@@ -173,7 +176,7 @@ swm_with = ["pymunk", "shapely"]
 # don't fit a 16 GB runner next to four test workers, so the profile resets in-process; the
 # test_ogbench_manipulation_process and test_ogb_process_equivalence tests build the worker path directly.
 linux_env = { MUJOCO_GL = "osmesa", PYOPENGL_PLATFORM = "osmesa", STABLE_ENVS_WORKER_MIN_ENVS = "64" }
-shards = { pr = 6, nightly = 6 }
+shards = { pr = 8, nightly = 8 }
 env_affinity = true
 
 [family.mshuman]

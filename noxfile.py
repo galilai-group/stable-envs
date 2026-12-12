@@ -101,7 +101,7 @@ def test(session: nox.Session, profile: str) -> None:
     if os.environ.get("CI"):
         env["SE_REQUIRE_FAMILIES"] = profile
         env["SE_REQUIRE_CAPABILITIES"] = ",".join(spec.get("capabilities", ()))
-    workers = os.environ.get("SE_WORKERS", "auto")
+    workers = os.environ.get("SE_WORKERS") or str(spec.get("workers", "auto"))
     if workers != "0":
         # xdist starts a worker per CPU, so more intra-op threads per worker oversubscribe the cores.
         env["OMP_NUM_THREADS"] = os.environ.get("OMP_NUM_THREADS", "1")
