@@ -150,7 +150,8 @@ jobs:
         run: |
           ( while sleep 30; do
               awk '/MemTotal/ {t=$2} /MemAvailable/ {a=$2} END {printf "memory: %d of %d MiB used", (t-a)/1024, t/1024}' /proc/meminfo
-              ps -eo rss=,comm= --sort=-rss | awk 'NR==1 {printf ", largest %s %d MiB\n", $2, $1/1024}'
+              ps -eo rss=,comm= --sort=-rss | awk 'NR==1 {printf ", largest %s %d MiB", $2, $1/1024}'
+              df -m /dev/shm | awk -v n="$(find /dev/shm -maxdepth 1 -type f | wc -l)" 'NR==2 {printf ", /dev/shm %d MiB in %d files\n", $3, n}'
             done ) &
           monitor=$!
           set +e
