@@ -146,6 +146,7 @@ jobs:
           CI: "1"
           SE_SHARD: ${{ matrix.shard }}
           SE_NIGHTLY: ${{ needs.plan.outputs.tier == 'nightly' && '1' || '' }}
+          SE_MEM_TRACE: "1"
         # A memory line every 30 s stays in the log when the runner runs out of memory and stops.
         run: |
           ( while sleep 30; do
@@ -158,6 +159,12 @@ jobs:
           uvx nox -s "test(${{ matrix.profile }})" -- -q --junitxml=junit-${{ matrix.profile }}.xml --record-durations=durations-${{ matrix.profile }}.json
           status=$?
           kill $monitor
+          if compgen -G "mem-*.txt" > /dev/null; then
+            echo "== largest RSS growth per test (MiB, worker RSS after, test)"
+            sort -rn mem-*.txt | head -25
+            echo "== RSS growth per test file (MiB)"
+            awk '{split($3, p, "::"); s[p[1]] += $1} END {for (f in s) printf "%.0f %s\n", s[f], f}' mem-*.txt | sort -rn | head -15
+          fi
           exit $status
       - uses: actions/upload-artifact@v4
         if: always()

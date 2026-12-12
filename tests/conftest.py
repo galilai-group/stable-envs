@@ -273,3 +273,19 @@ def loguru_to_caplog():
     yield
     logger.remove(sink_id)
     config.set(verbose=saved)
+
+
+if os.environ.get("SE_MEM_TRACE"):
+
+    def _rss_mib() -> float:
+        with open("/proc/self/statm") as f:
+            return int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE") / 2**20
+
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_runtest_protocol(item, nextitem):
+        before = _rss_mib()
+        yield
+        after = _rss_mib()
+        worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
+        with open(f"mem-{worker}.txt", "a") as f:
+            f.write(f"{after - before:.1f} {after:.0f} {item.nodeid}\n")
