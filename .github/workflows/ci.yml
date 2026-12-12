@@ -147,6 +147,7 @@ jobs:
           SE_SHARD: ${{ matrix.shard }}
           SE_NIGHTLY: ${{ needs.plan.outputs.tier == 'nightly' && '1' || '' }}
           SE_MEM_TRACE: "1"
+          MALLOC_ARENA_MAX: "2"
         # A memory line every 30 s stays in the log when the runner runs out of memory and stops.
         run: |
           ( while sleep 30; do

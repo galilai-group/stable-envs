@@ -136,9 +136,7 @@ tests = [
 requires = ["dm-control", "mujoco>=3.17,<3.18"]
 capabilities = ["gl", "swm"]
 linux_env = { MUJOCO_GL = "osmesa", PYOPENGL_PLATFORM = "osmesa" }
-# A DMC test worker grows to about 5 GB: four filled a 16 GB runner (peak 15.3 GB), three reached 14.3 GB.
 shards = { pr = 4, nightly = 6 }
-workers = 2
 env_affinity = true
 
 [family.fetch]
